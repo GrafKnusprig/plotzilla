@@ -1,7 +1,8 @@
 :root { color-scheme: dark; font-family: system-ui, sans-serif; font-size: 15px; background: #141010; color: var(--text); --text: #f7ede2; --accent: #e7bc78; --red: #f17563; --muted: #c1afa5; --border: #483631; --panel: #211918; --well: #160f0f; --unreachable: #312e2e; --hatch: #5b5757; }
 * { box-sizing: border-box; }
 body { margin: 0; }
-header { padding: .45rem 1rem; border-bottom: 1px solid var(--border); }
+header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .45rem 1rem; border-bottom: 1px solid var(--border); }
+.app-version { color: var(--muted); font-size: .82rem; }
 .brand { display: flex; align-items: center; gap: .6rem; font-size: 1.3rem; font-weight: 750; letter-spacing: -.04em; }
 .eyebrow { color: var(--accent); }
 h1.eyebrow, h2.eyebrow { margin: .25rem 0 .65rem; letter-spacing: .13em; }
@@ -23,7 +24,7 @@ h1, h2 { margin: .15rem 0 .65rem; letter-spacing: -.045em; }
 h3 { font-size: .9rem; margin: .75rem 0 .45rem; }
 .stage { min-height: 240px; height: min(60vh, 660px); display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; background: var(--well); border-radius: .65rem; padding: .75rem; }
 .stage svg { display: block; width: 100%; height: 100%; min-height: 0; }
-.plot-strokes path { fill: none; stroke: var(--accent); stroke-width: 1.15; }
+.plot-strokes { fill: none; stroke: white; stroke-linecap: round; stroke-linejoin: round; }
 footer, .hint, label { color: var(--muted); font-size: .82rem; }
 footer { margin-top: 1rem; }
 label { display: grid; gap: .35rem; }
@@ -44,6 +45,8 @@ button:disabled { background: #3a302e; color: var(--muted); cursor: not-allowed;
 .secondary[aria-pressed=true] { background: var(--accent); color: #271312; }
 .import { position: relative; display: inline-flex; cursor: pointer; border: 1px solid var(--border); border-radius: .5rem; padding: .55rem .7rem; color: var(--accent); }
 .import:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.toolbar .icon-control { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 2.75rem; height: 2.75rem; padding: 0; }
+.icon-control svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .import input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
 .offsets { margin-top: .6rem; }
 .stage svg { touch-action: none; user-select: none; }
@@ -61,7 +64,7 @@ button:disabled { background: #3a302e; color: var(--muted); cursor: not-allowed;
 .stage .panning, .stage .panning [data-art], .stage .panning [data-handle] { cursor: grabbing; }
 .plot-area, .start-point { pointer-events: none; }
 .plot-area { fill: none; stroke: var(--red); stroke-dasharray: 6 4; }
-.start-point { fill: var(--accent); stroke: var(--well); }
+.start-point { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; }
 @media (min-width: 761px) and (min-height: 520px) {
   #root { height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); }
   .workspace, aside { min-height: 0; }

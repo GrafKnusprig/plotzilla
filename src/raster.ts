@@ -1,50 +1,89 @@
 import type { Paths, Point } from './plot.ts';
 
 export type Raster = { width: number; height: number; gray: Float32Array };
+export const defaultPenWidth = .5;
+export const minPenWidth = .1, maxPenWidth = 40;
+export const validPenWidth = (width: number) => Number.isFinite(width) && width >= minPenWidth && width <= maxPenWidth;
 export const effects = ['Threshold', 'Bayer dither', 'Floyd–Steinberg dither', 'Line art', 'Cross hatch'] as const;
 export type Effect = typeof effects[number];
 
+const defaultHatchAngles = [0, 90, 45, 135] as const;
+export const hatchLayers = [
+  ['firstLayer', 'angle', 'hatchCutoff', 'First'],
+  ['cross', 'crossAngle', 'crossCutoff', 'Second'],
+  ['thirdLayer', 'thirdAngle', 'thirdCutoff', 'Third'],
+  ['fourthLayer', 'fourthAngle', 'fourthCutoff', 'Fourth'],
+] as const;
+
 // Each tuple is [default, minimum, maximum]. Keep sampling and export sizes bounded.
 export const effectLimits = {
-  angle: [0, -180, 180], crossAngle: [90, 0, 180], spacing: [2.4, .5, 35],
+  angle: [defaultHatchAngles[0], -180, 180], crossAngle: [defaultHatchAngles[1], 0, 180], spacing: [2.4, .1, 35],
+  thirdAngle: [defaultHatchAngles[2], 0, 180], fourthAngle: [defaultHatchAngles[3], 0, 180],
+  firstLayer: [1, 0, 1], thirdLayer: [0, 0, 1], fourthLayer: [0, 0, 1], thirdCutoff: [85, 1, 254], fourthCutoff: [55, 1, 254],
   hatchCutoff: [185, 1, 254], crossCutoff: [120, 1, 254], dash: [0, 0, 70],
   gap: [1, .25, 35], mark: [100, 10, 100], cross: [1, 0, 1],
+  thresholdSpacing: [0, 0, maxPenWidth], pixelate: [0, 0, 100], density: [100, 10, 500], secondContour: [0, 0, 1], secondCutoff: [90, 1, 254],
 } as const;
 export type EffectOptions = { [K in keyof typeof effectLimits]: number };
 
 export function effectOptions(values?: Partial<EffectOptions>): EffectOptions {
-  return Object.fromEntries((Object.keys(effectLimits) as (keyof EffectOptions)[]).map(key => {
+  const config = Object.fromEntries((Object.keys(effectLimits) as (keyof EffectOptions)[]).map(key => {
     const [fallback, min, max] = effectLimits[key];
     const value = values?.[key];
     return [key, typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback];
   })) as EffectOptions;
+  return hatchLayers.some(([layer]) => config[layer] >= .5) ? config : { ...config, firstLayer: 1 };
 }
 
-export async function importRaster(file: File, resolution = 120): Promise<Raster> {
-  const bitmap = await createImageBitmap(file);
+export function resetHatchAngles(config: EffectOptions, advance: boolean): EffectOptions {
+  const result = { ...config };
+  if (advance) {
+    const angle = config.angle + 15;
+    result.angle = angle > 180 ? angle - 360 : angle;
+    return result;
+  }
+  const enabled = hatchLayers.filter(([layer]) => config[layer] >= .5);
+  const angles = enabled.length === 3 ? [0, 40, 80] : defaultHatchAngles;
+  result.angle = 0;
+  enabled.forEach(([, angle], index) => { result[angle] = angles[index]; });
+  return result;
+}
+
+function readRaster(bitmap: ImageBitmap, resolution: number): Raster {
   const canvas = document.createElement('canvas');
-  // shortcut: fixed sampling resolution until pen width and output size drive sampling.
   const ratio = resolution / Math.max(bitmap.width, bitmap.height);
   canvas.width = Math.max(1, Math.round(bitmap.width * ratio));
   canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
   const { width, height } = canvas;
   const context = canvas.getContext('2d');
-  try {
-    if (!context) throw new Error('Canvas is unavailable.');
-    context.fillStyle = '#fff';
-    context.fillRect(0, 0, width, height);
-    context.drawImage(bitmap, 0, 0, width, height);
-  } finally {
-    bitmap.close();
-  }
+  if (!context) throw new Error('Canvas is unavailable.');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, width, height);
+  context.drawImage(bitmap, 0, 0, width, height);
   const { data } = context.getImageData(0, 0, width, height);
   const gray = Float32Array.from({ length: width * height }, (_, i) => data[i * 4] * .2126 + data[i * 4 + 1] * .7152 + data[i * 4 + 2] * .0722);
   return { width, height, gray };
 }
 
+export async function importRaster(file: File, resolution = 120): Promise<Raster> {
+  const bitmap = await createImageBitmap(file);
+  try { return readRaster(bitmap, resolution); }
+  finally { bitmap.close(); }
+}
+
+export async function importBitmapRasters(file: File) {
+  const bitmap = await createImageBitmap(file);
+  try {
+    const raster = readRaster(bitmap, 120);
+    // Keep detail for pen-width sampling without changing the existing dither grid.
+    const resolution = Math.min(2048, Math.max(bitmap.width, bitmap.height));
+    return { raster, thresholdRaster: resolution === 120 ? raster : readRaster(bitmap, resolution) };
+  } finally { bitmap.close(); }
+}
+
 const bayer = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
-export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cutoff = 150, options?: Partial<EffectOptions>): Paths {
+export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cutoff = 150, options?: Partial<EffectOptions>, { lineThickness = defaultPenWidth, scale = 1 } = {}): Paths {
   const config = effectOptions(options);
   const paths: Point[][] = [];
   const mm = 70 / Math.max(width, height);
@@ -64,10 +103,19 @@ export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cut
     }
   };
   const pixel = (x: number, y: number) => gray[y * width + x];
-  if (effect === 'Line art') {
+  const sampleAt = (x: number, y: number) => {
+    const sx = Math.max(0, Math.min(width - 1, x - .5));
+    const sy = Math.max(0, Math.min(height - 1, y - .5));
+    const left = Math.floor(sx), top = Math.floor(sy);
+    const right = Math.min(left + 1, width - 1), bottom = Math.min(top + 1, height - 1);
+    const fx = sx - left, fy = sy - top;
+    return (pixel(left, top) * (1 - fx) + pixel(right, top) * fx) * (1 - fy)
+      + (pixel(left, bottom) * (1 - fx) + pixel(right, bottom) * fx) * fy;
+  };
+  function contour(threshold: number) {
     // Trace an iso-luminance contour using marching squares on a white border.
     const sample = (x: number, y: number) => x < 0 || y < 0 || x >= width || y >= height ? 255 : pixel(x, y);
-    const level = Math.max(.001, cutoff - .001);
+    const level = Math.max(.001, threshold - .001);
     const segments = new Map<string, { point: Point; neighbors: Set<string> }>();
     const edge = (x: number, y: number, dx: number, dy: number, a: number, b: number) => {
       const key = `${x},${y},${dx}`;
@@ -109,6 +157,10 @@ export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cut
       }
       paths.push(path);
     }
+  }
+  if (effect === 'Line art') {
+    contour(cutoff);
+    if (config.secondContour >= .5 && config.secondCutoff !== cutoff) contour(config.secondCutoff);
   } else if (effect === 'Cross hatch') {
     const halfW = width * mm / 2, halfH = height * mm / 2;
     function hatch(angle: number, threshold: number) {
@@ -150,27 +202,74 @@ export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cut
         if (start !== undefined) stroke(start, hi);
       }
     }
-    hatch(config.angle, config.hatchCutoff);
-    if (config.cross >= .5 && config.crossAngle % 180 !== 0) hatch(config.angle + config.crossAngle, config.crossCutoff);
-  } else if (effect === 'Floyd–Steinberg dither') {
-    const work = gray.slice();
-    const add = (x: number, y: number, error: number) => {
-      if (x >= 0 && x < width && y < height) work[y * width + x] += error;
-    };
-    runs(height, width, (x, y) => {
-      const value = work[y * width + x], dark = value < Math.min(254, Math.max(1, 128 + cutoff - 150));
-      const error = (value - (dark ? 0 : 255)) / 16;
-      add(x + 1, y, error * 7);
-      add(x - 1, y + 1, error * 3);
-      add(x, y + 1, error * 5);
-      add(x + 1, y + 1, error);
-      return dark;
-    }, point, config.mark);
+    const usedAngles = new Set<number>();
+    for (const [enabled, angle, cutoff] of hatchLayers) {
+      const offset = angle === 'angle' ? 0 : config[angle];
+      const direction = offset % 180;
+      if (config[enabled] < .5 || usedAngles.has(direction)) continue;
+      usedAngles.add(direction);
+      hatch(config.angle + offset, config[cutoff]);
+    }
+  } else if (effect === 'Threshold') {
+    const step = Math.max(minPenWidth, config.thresholdSpacing || lineThickness) / scale / mm;
+    const cell = lineThickness * (1 + config.pixelate / 10) / scale / mm;
+    const rows = Math.max(1, Math.ceil(height / step - 1e-9));
+    const cols = Math.max(1, Math.ceil(width / cell - 1e-9));
+    const maxStrokes = 100_000;
+    const tooDense = () => new Error('Threshold fill is too dense. Increase line spacing or pixelation, or reduce artwork size.');
+    if (!Number.isFinite(step) || step <= 0 || !Number.isFinite(cell) || cell <= 0 || rows > maxStrokes || rows * cols > 16_000_000) throw tooDense();
+    const first = (height - (rows - 1) * step) / 2;
+    const columnEdge = (x: number) => Math.min(width, x * cell);
+    const at = (x: number, y: number) => point(columnEdge(x), first + (y - .5) * step);
+    const threshold = Math.min(255, Math.max(0, cutoff));
+    const mask = new Uint8Array(cols);
+    let lastCellRow = -1;
+    runs(rows, cols, (x, y) => {
+      if (x === 0) {
+        if (paths.length > maxStrokes) throw tooDense();
+        const cellRow = Math.floor((first + y * step) / cell);
+        if (cellRow !== lastCellRow) {
+          const sy = (cellRow * cell + Math.min(height, (cellRow + 1) * cell)) / 2;
+          for (let col = 0; col < cols; col++) mask[col] = Number(sampleAt((columnEdge(col) + columnEdge(col + 1)) / 2, sy) < threshold);
+          lastCellRow = cellRow;
+        }
+      }
+      return mask[x] === 1;
+    }, at);
+    if (paths.length > maxStrokes) throw tooDense();
   } else {
-    runs(height, width, (x, y) => {
-      const threshold = effect === 'Threshold' ? cutoff : (bayer[y % 4][x % 4] + .5) * 16 + cutoff - 150;
-      return pixel(x, y) < Math.min(255, Math.max(0, threshold));
-    }, point, effect === 'Threshold' ? 100 : config.mark);
+    const cols = Math.max(1, Math.round(width * config.density / 100));
+    const rows = Math.max(1, Math.round(height * config.density / 100));
+    const at = (x: number, y: number) => point(x * width / cols, y * height / rows);
+    const sample = (x: number, y: number) => {
+      if (cols === width && rows === height) return pixel(x, y);
+      return sampleAt((x + .5) * width / cols, (y + .5) * height / rows);
+    };
+    if (effect === 'Floyd–Steinberg dither') {
+      // Error diffusion preserves average tone, so adjust the input rather than the quantization cutoff.
+      const gamma = 2 ** ((cutoff - 150) / 75);
+      const work = Float32Array.from({ length: cols * rows }, (_, i) => {
+        const value = sample(i % cols, Math.floor(i / cols));
+        return gamma === 1 ? value : 255 * (value / 255) ** gamma;
+      });
+      const add = (x: number, y: number, error: number) => {
+        if (x >= 0 && x < cols && y < rows) work[y * cols + x] += error;
+      };
+      runs(rows, cols, (x, y) => {
+        const value = work[y * cols + x], dark = value < 128;
+        const error = (value - (dark ? 0 : 255)) / 16;
+        add(x + 1, y, error * 7);
+        add(x - 1, y + 1, error * 3);
+        add(x, y + 1, error * 5);
+        add(x + 1, y + 1, error);
+        return dark;
+      }, at, config.mark);
+    } else {
+      runs(rows, cols, (x, y) => {
+        const threshold = (bayer[y % 4][x % 4] + .5) * 16 + cutoff - 150;
+        return sample(x, y) < Math.min(255, Math.max(0, threshold));
+      }, at, config.mark);
+    }
   }
   return paths;
 }

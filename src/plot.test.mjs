@@ -1,9 +1,40 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bounds, dragRotation, preparePlot, reachableArea, transform } from './plot.ts';
+import { bounds, clipPaths, dragRotation, drawShape, nextIncrement, preparePlot, reachableArea, resizeCrop, transform } from './plot.ts';
 
 const settings = { width: 10, height: 10, x: 1, y: 2, offsetX: 0.5, offsetY: -1, up: 4, down: 1, drawFeed: 600, travelFeed: 1200, zFeed: 300 };
 const source = [[[0, 0], [1.12345, 2]], [[3, 3], [4, 4]]];
+
+test('crop trims segments without joining disconnected visible strokes', () => {
+  const rect = { left: 0, right: 4, bottom: 0, top: 4 };
+  const paths = [[[-1, 1], [1, 1], [5, 1], [5, 3], [3, 3], [3, 5]], [[-1, 4], [-1, 0]], [[0, 0], [4, 4]]];
+  assert.deepEqual(clipPaths(paths, rect), [[[0, 1], [1, 1], [4, 1]], [[4, 3], [3, 3], [3, 4]], [[0, 0], [4, 4]]]);
+});
+
+test('crop handles can trim from a corner or symmetrically around the center', () => {
+  const full = { left: 0, right: 10, bottom: 0, top: 8 };
+  assert.deepEqual(resizeCrop(full, full, 2, [-2, -3], false), { ...full, right: 8, top: 5 });
+  assert.deepEqual(resizeCrop(full, full, 2, [-2, -3], true), { left: 2, right: 8, bottom: 3, top: 5 });
+  assert.deepEqual(resizeCrop({ ...full, right: 8 }, full, 2, [10, 10], false), full);
+});
+
+test('drawing tools snap lines to 45-degree increments and close squares', () => {
+  assert.deepEqual(drawShape('Line', [2, 3], [7, 5], true), [[2, 3], [7, 3]]);
+  assert.deepEqual(drawShape('Line', [2, 3], [3, 0], true), [[2, 3], [2, 0]]);
+  assert.deepEqual(drawShape('Line', [2, 3], [7, 0], true), [[2, 3], [5, 0]]);
+  assert.deepEqual(drawShape('Line', [5, 5], [2, 9], true), [[5, 5], [2, 8]]);
+  assert.deepEqual(drawShape('Line', [2, 3], [7, 5], false), [[2, 3], [7, 5]]);
+  assert.deepEqual(drawShape('Rectangle', [5, 5], [2, 7], true), [[5, 5], [3, 5], [3, 7], [5, 7], [5, 5]]);
+  assert.deepEqual(drawShape('Rectangle', [2, 3], [7, 5], false), [[2, 3], [7, 3], [7, 5], [2, 5], [2, 3]]);
+});
+
+test('keyboard increments snap in the requested direction and advance from grid points', () => {
+  assert.equal(nextIncrement(3.2, 1, 1), 4);
+  assert.equal(nextIncrement(3.2, 1, -1), 3);
+  assert.equal(nextIncrement(-10, 10, -1), -20);
+  assert.equal(nextIncrement(9.9, 10, 1), 10);
+  assert.equal(nextIncrement(Math.PI / 6, Math.PI / 12, 1), Math.PI / 4);
+});
 
 test('rotation snapping rounds the absolute angle to 15-degree increments', () => {
   const angle = 20 * Math.PI / 180;
@@ -16,9 +47,11 @@ test('rotation snapping rounds the absolute angle to 15-degree increments', () =
 test('plot estimate includes known travel, drawing, lifts, dynamic speeds and dwells', () => {
   const bed = { ...settings, x: 0, y: 0, offsetX: 0, offsetY: 0 };
   const paths = [[[0, 0], [3, 0]], [[3, 4], [7, 4]]];
-  const start = [0, 1];
+  const start = [0, .5];
   const steady = preparePlot(paths, bed, start);
-  assert.ok(Math.abs(steady.seconds - 3.35) < 1e-12);
+  // The 0.5 mm approach never reaches travel speed; the other moves reach their requested speeds.
+  const expected = 2 * Math.sqrt(.5 / 500) + (.2 + 20 / 500) + (.7 + 2 * 10 / 500) + 4 * (.6 + 5 / 100);
+  assert.ok(Math.abs(steady.seconds - expected) < 1e-12);
   const dynamic = preparePlot(paths, bed, start, false, undefined, true);
   assert.ok(dynamic.seconds > steady.seconds);
   const estimated = preparePlot(paths, bed, start, false, undefined, true, true, 250, 250, false);
@@ -26,6 +59,35 @@ test('plot estimate includes known travel, drawing, lifts, dynamic speeds and dw
   assert.ok(Math.abs(estimated.seconds - dynamic.seconds - .5) < 1e-12);
   const exported = preparePlot(paths, bed, start, false, undefined, true, true, 250, 250);
   assert.equal(estimated.seconds, exported.seconds);
+});
+
+test('G-code flavors use their own pause, dwell, and startup commands', () => {
+  const exportFor = (flavor, snippets) => preparePlot(source, settings, [2, 1], true, snippets, true, true, 250, 250, true, flavor);
+  const marlin = exportFor('Marlin');
+  assert.match(marlin.gcode, /\nG28\n/);
+  assert.match(marlin.gcode, /\nM0\n/);
+  assert.match(marlin.gcode, /\nG4 P250\n/);
+  const klipper = exportFor('Klipper');
+  assert.match(klipper.gcode, /\nPAUSE\n/);
+  assert.match(klipper.gcode, /\nG4 P250\n/);
+  assert.doesNotMatch(klipper.gcode, /\nG21\n/);
+  assert.match(exportFor('RepRapFirmware').gcode, /\nM25\n/);
+  const grbl = exportFor('Grbl');
+  assert.match(grbl.gcode, /\nG4 P0\.25\n/);
+  assert.match(grbl.gcode, /\nG1 Z4 F300\n/);
+  assert.doesNotMatch(grbl.gcode, /\nG28\n/);
+  assert.equal(grbl.seconds, marlin.seconds);
+  assert.match(exportFor('Grbl', { start: '(my start)', end: '(my end)' }).gcode, /\n\(my start\)[\s\S]*\n\(my end\)\n$/);
+  assert.match(exportFor('LinuxCNC').gcode, /\nG4 P0\.25\n[\s\S]*\nM2\n$/);
+});
+
+test('plot estimate slows for sharp corners but not straight-line subdivisions', () => {
+  const bed = { ...settings, x: 0, y: 0, offsetX: 0, offsetY: 0 };
+  const straight = preparePlot([[[0, 0], [2, 0]]], bed).seconds;
+  const subdivided = preparePlot([[[0, 0], [.05, 0], [1, 0], [2, 0]]], bed).seconds;
+  const corner = preparePlot([[[0, 0], [1, 0], [1, 1]]], bed).seconds;
+  assert.ok(Math.abs(straight - subdivided) < 1e-12);
+  assert.ok(corner > straight);
 });
 
 test('preview and export share coordinates; the pen lifts between strokes', () => {

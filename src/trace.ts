@@ -1,6 +1,6 @@
 import ClipperLib from 'clipper-lib';
 import { bounds, type Paths, type Point } from './plot.ts';
-import { rasterPaths, type Raster } from './raster.ts';
+import { maxPenWidth, minPenWidth, rasterPaths, validPenWidth, type Raster } from './raster.ts';
 
 // Keep the outline corners while removing points within the pen-width tolerance.
 function simplify(path: readonly Point[], tolerance: number): Point[] {
@@ -32,11 +32,10 @@ export function traceBitmap(raster: Raster, cutoff: number): Paths {
   return paths;
 }
 
-export const defaultPenWidth = .5;
 
 export function fillClosedLoops(outlines: Paths, penWidth: number): Paths {
-  if (!Number.isFinite(penWidth) || penWidth < .1 || penWidth > 10) {
-    throw new Error('Pen tip width must be between 0.1 and 10 mm.');
+  if (!validPenWidth(penWidth)) {
+    throw new Error(`Pen tip width must be between ${minPenWidth} and ${maxPenWidth} mm.`);
   }
   const loops = outlines.filter(path => path.length >= 4 && path[0][0] === path[path.length - 1][0] && path[0][1] === path[path.length - 1][1]);
   if (!loops.length) return [];
