@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { bounds, dragRotation, preparePlot, reachableArea, transform } from './plot.ts';
+
+const settings = { width: 10, height: 10, x: 1, y: 2, offsetX: 0.5, offsetY: -1, up: 4, down: 1, drawFeed: 600, travelFeed: 1200, zFeed: 300 };
+const source = [[[0, 0], [1.12345, 2]], [[3, 3], [4, 4]]];
+
+test('rotation snapping rounds the absolute angle to 15-degree increments', () => {
+  const angle = 20 * Math.PI / 180;
+  const start = [1, 0], end = [Math.cos(angle), Math.sin(angle)];
+  assert.ok(Math.abs(dragRotation(angle, start, end, false) - 2 * angle) < 1e-12);
+  assert.ok(Math.abs(dragRotation(angle, start, end, true) - Math.PI / 4) < 1e-12);
+  assert.equal(dragRotation(0, start, [end[0], -end[1]], true), -Math.PI / 12);
+});
+
+test('plot estimate includes known travel, drawing, lifts, dynamic speeds and dwells', () => {
+  const bed = { ...settings, x: 0, y: 0, offsetX: 0, offsetY: 0 };
+  const paths = [[[0, 0], [3, 0]], [[3, 4], [7, 4]]];
+  const start = [0, 1];
+  const steady = preparePlot(paths, bed, start);
+  assert.ok(Math.abs(steady.seconds - 3.35) < 1e-12);
+  const dynamic = preparePlot(paths, bed, start, false, undefined, true);
+  assert.ok(dynamic.seconds > steady.seconds);
+  const estimated = preparePlot(paths, bed, start, false, undefined, true, true, 250, 250, false);
+  assert.equal(estimated.gcode, '');
+  assert.ok(Math.abs(estimated.seconds - dynamic.seconds - .5) < 1e-12);
+  const exported = preparePlot(paths, bed, start, false, undefined, true, true, 250, 250);
+  assert.equal(estimated.seconds, exported.seconds);
+});
+
+test('preview and export share coordinates; the pen lifts between strokes', () => {
+  const plot = preparePlot(source, settings);
+  assert.deepEqual(plot.paths[0], [[0.5, 3], [1.623, 5]]);
+  assert.match(plot.gcode, /G0 Z4 F300\nG0 X0.5 Y3 F1200\nG1 Z1 F300\nG1 X1.623 Y5 F600\nG0 Z4 F300\nG0 X3.5 Y6 F1200/);
+  assert.ok(plot.gcode.endsWith('G0 Z4 F300\n'));
+});
+
+test('rejects invalid bounds, calibration and feed rates', () => {
+  assert.throws(() => preparePlot(source, { ...settings, x: 10 }), /exceeds the reachable plot area/);
+  assert.throws(() => preparePlot(source, { ...settings, up: 1.0001 }), /Pen-up Z/);
+  assert.throws(() => preparePlot(source, { ...settings, drawFeed: NaN }), /Fill in/);
+  assert.throws(() => preparePlot(source, { ...settings, zFeed: 0.0001 }), /Feed rates/);
+});
+
+test('scaled and rotated artwork contributes to the combined machine bounds', () => {
+  const a = transform([[[0, 0], [1, 0]]], 2, 1, 2, Math.PI / 2);
+  const b = transform([[[0, 0], [1, 0]]], 4, 4, 1, 0);
+  const plot = preparePlot([...a, ...b], settings);
+  assert.deepEqual(bounds(plot.paths), { left: 2.5, right: 5.5, bottom: 4, top: 7 });
+});
+
+test('moves with the pen lifted before pausing and rejects an invalid start', () => {
+  assert.match(preparePlot(source, settings, [5, 6], true).gcode, /G0 Z4 F300\nG0 X4.5 Y7 F1200\nM0\nG0 X0.5 Y3 F1200\nG1 Z1 F300/);
+  assert.doesNotMatch(preparePlot(source, settings, [5, 6]).gcode, /M0/);
+  assert.throws(() => preparePlot(source, settings, [11, 6], true), /start point must be inside/);
+  assert.throws(() => preparePlot(source, settings, undefined, true), /Choose a start point/);
+});
+
+test('corrects physical pen offset and clips pen reach to the bed', () => {
+  const bed = { ...settings, width: 220, height: 220, x: 0, y: 0, offsetX: 15, offsetY: -80 };
+  assert.deepEqual(reachableArea(bed), { left: 15, right: 220, bottom: 0, top: 140 });
+  const plot = preparePlot([[[110, 110], [120, 110]]], bed, [110, 110]);
+  assert.deepEqual(plot.paths[0], [[95, 190], [105, 190]]);
+  assert.match(plot.gcode, /G0 X95 Y190/);
+  assert.throws(() => preparePlot([[[110, 141], [120, 141]]], bed), /reachable plot area/);
+});
+
+test('lifts relatively before homing by default and wraps generated moves in custom code', () => {
+  assert.match(preparePlot(source, settings).gcode, /G91\nG0 Z20 F300\nG90\nG28\nG21\nG90\nG0 Z4/);
+  const custom = preparePlot(source, settings, undefined, false, { start: 'G28\nG91', end: 'M84' }).gcode;
+  assert.match(custom, /G28\nG91\nG21\nG90\nG0 Z4/);
+  assert.match(custom, /G0 Z4 F300\n; Custom end G-code\nM84\n$/);
+});
+
+test('dynamic pen ramps along the original stroke and optionally dwells after every stroke', () => {
+  const bed = { ...settings, width: 30, height: 30, x: 0, y: 0, offsetX: 0, offsetY: 0 };
+  const stroke = [[0, 0], [4, 0], [4, 10]];
+  const paths = [stroke, [[2, 2], [2.5, 2]], stroke, stroke];
+  const snippets = { start: '', end: '' };
+  const dynamic = preparePlot(paths, bed, undefined, false, snippets, true, true);
+  assert.deepEqual(dynamic.paths, paths);
+  assert.match(dynamic.gcode, /G1 X4 Y0 F[\d.]+\nG1 X4 Y1 F[\d.]+/);
+  assert.match(dynamic.gcode, /G1 X2.5 Y2 F240\nG4 P100\nG0 Z4/);
+  assert.match(dynamic.gcode, /G1 X4 Y10 F[\d.]+\nG4 P100\nG0 Z4 F300\n$/);
+  assert.equal(dynamic.gcode.match(/G4 P100\nG0 Z4/g).length, paths.length);
+  const noDwell = preparePlot(paths, bed, undefined, false, snippets, true);
+  assert.equal(noDwell.gcode, dynamic.gcode.replaceAll('G4 P100\n', ''));
+  assert.equal(preparePlot(paths, bed, undefined, false, snippets, true, true, 250, 250).gcode, dynamic.gcode.replaceAll('G4 P100\n', 'G4 P250\n'));
+  const ranged = () => preparePlot(paths, bed, undefined, false, snippets, true, true, 50, 150).gcode;
+  const durations = [...ranged().matchAll(/G4 P(\d+)\nG0 Z4/g)].map(([, ms]) => Number(ms));
+  assert.equal(durations.length, paths.length);
+  assert.ok(durations.every(ms => ms >= 50 && ms <= 150));
+  assert.ok(new Set(durations).size > 1);
+  assert.equal(ranged(), ranged());
+  assert.throws(() => preparePlot(paths, bed, undefined, false, snippets, true, true, 150, 50), /minimum no greater than maximum/);
+  assert.throws(() => preparePlot(paths, bed, undefined, false, snippets, true, true, 1.5, 50), /whole numbers/);
+  const steady = preparePlot(paths, bed, undefined, false, snippets);
+  assert.match(steady.gcode, /G1 X4 Y0 F600\nG1 X4 Y10\nG0 Z4/);
+  assert.doesNotMatch(steady.gcode, /G4 P100/);
+});
+
+test('dynamic feed eases up and down along a straight stroke without overshooting', () => {
+  const bed = { ...settings, width: 30, x: 0, y: 0, offsetX: 0, offsetY: 0 };
+  const plot = preparePlot([[[0, 0], [20, 0]]], bed, undefined, false, undefined, true);
+  const moves = [...plot.gcode.matchAll(/^G1 X([\d.]+) Y0 F([\d.]+)$/gm)];
+  const positions = moves.map(([, x]) => Number(x));
+  const speeds = moves.map(([, , feed]) => Number(feed));
+  assert.deepEqual(positions, [1, 2, 3, 4, 5, 6, 14, 15, 16, 17, 18, 19, 20]);
+  assert.equal(speeds[6], bed.drawFeed);
+  assert.ok(speeds.slice(0, 7).every((speed, i) => speed > (speeds[i - 1] ?? 0)));
+  assert.deepEqual(speeds.slice(0, 6), speeds.slice(7).reverse());
+});

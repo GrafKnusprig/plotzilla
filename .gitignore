@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.handwriting/
+__pycache__/
+*.tsbuildinfo
+*.local
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+Thumbs.db
