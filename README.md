@@ -117,12 +117,13 @@ Version ranges show the first release with each feature and whether it is still 
 
 ### 3D line art (v1.1.0 - latest)
 
-- `3D line art` draws parallel background lines that bend over the visible contours of the STL.
+- `3D line art` is the default for new STL imports. It bends strokes over the visible contours and clips straight background strokes at the silhouette.
 - `Line distance` sets the spacing in millimeters at 100% artwork scale.
 - `Noise` varies the gaps between lines and, above ×1 `Weight`, the number of passes per line.
 - `Weight` sets the number of passes at zero noise; ×1 is a single pass, and extra passes are spaced half a pen width apart.
 - `Strength` controls how far lines bend over the model; 0% keeps them straight.
-- `Show background` is on by default. Turn it off to plot only the parts of each line on the visible model.
+- `Show background` is off by default. Turn it on to add horizontal strokes behind the model.
+- `Show silhouette` adds a plot stroke along the model’s camera-view outline, including visible openings. It is on by default.
 
 ## Text and handwriting
 

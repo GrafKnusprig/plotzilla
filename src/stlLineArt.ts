@@ -9,7 +9,7 @@ export const lineArtControls = {
   weight: { label: 'Weight', min: 0, max: 4, step: 1 },
   strength: { label: 'Strength', min: 0, max: 200, step: 1 },
 };
-export const defaultLineArt = { distance: .65, noise: 0, weight: 0, strength: 100, background: true };
+export const defaultLineArt = { distance: .65, noise: 0, weight: 0, strength: 100, background: false, silhouette: true };
 export type LineArt = typeof defaultLineArt;
 export const lineArtKeys = Object.keys(lineArtControls) as (keyof typeof lineArtControls)[];
 
@@ -20,9 +20,54 @@ function random(index: number) {
   return ((value ^ (value >>> 16)) >>> 0) / 2 ** 32;
 }
 
+function traceSilhouette({ depths, gw, gh, scale }: ReturnType<typeof rasterizeStlDepth>, { width, height }: StlEdgeView) {
+  const stride = gw + 1;
+  const outgoing = new Map<number, number[]>(), incoming = new Set<number>();
+  const add = (a: number, b: number) => {
+    const edges = outgoing.get(a);
+    if (edges) edges.push(b);
+    else outgoing.set(a, [b]);
+    incoming.add(b);
+  };
+  // Trace only model/background transitions, not the viewport border.
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const i = y * gw + x, a = y * stride + x;
+    if (!Number.isFinite(depths[i])) continue;
+    if (y > 0 && !Number.isFinite(depths[i - gw])) add(a, a + 1);
+    if (x + 1 < gw && !Number.isFinite(depths[i + 1])) add(a + 1, a + stride + 1);
+    if (y + 1 < gh && !Number.isFinite(depths[i + gw])) add(a + stride + 1, a + stride);
+    if (x > 0 && !Number.isFinite(depths[i - 1])) add(a + stride, a);
+  }
+  const point = (i: number): Point => [Math.min(width, (i % stride) / scale), Math.min(height, Math.floor(i / stride) / scale)];
+  const paths: Point[][] = [];
+  const walk = (start: number) => {
+    while (outgoing.has(start)) {
+      const path = [point(start)];
+      let current = start, direction = 0;
+      while (true) {
+        const edges = outgoing.get(current);
+        if (!edges) break;
+        // At a diagonal contact, turn around the same occupied cell.
+        const right = direction === 1 ? stride : direction === stride ? -1 : direction === -1 ? -stride : 1;
+        const [next] = edges.splice(Math.max(0, edges.indexOf(current + right)), 1);
+        if (!edges.length) outgoing.delete(current);
+        if (next === start) { path.push(path[0]); break; }
+        path.push(point(next));
+        direction = next - current;
+        current = next;
+      }
+      paths.push(simplify(path, .5 ** 2));
+    }
+  };
+  for (const start of outgoing.keys()) if (!incoming.has(start)) walk(start);
+  for (const start of outgoing.keys()) walk(start);
+  return paths;
+}
+
 // Options and pen width are in artwork mm; the result is in viewport pixels.
 export function projectStlLineArt(mesh: Mesh, view: StlEdgeView, options: LineArt, penWidth: number): Paths {
-  const { depths, gw, gh, scale } = rasterizeStlDepth(mesh, view);
+  const grid = rasterizeStlDepth(mesh, view);
+  const { depths, gw, gh, scale } = grid;
   const relief = new Float32Array(depths.length);
   const strength = gh * Math.min(.09 * view.zoom, .18) * options.strength / 100;
   for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
@@ -44,7 +89,7 @@ export function projectStlLineArt(mesh: Mesh, view: StlEdgeView, options: LineAr
     relief[i] = Math.max(relief[i], relief[i + gw] - .8);
   }
 
-  const paths: Point[][] = [];
+  const paths: Point[][] = [], background: Point[][] = [];
   const pixelsPerMm = 10;
   const distance = options.distance * pixelsPerMm, noise = options.noise / 100;
   const gap = (row: number) => distance * (1 + noise * (.1 + 2.7 * random(row * 2 + 1) ** 2 - 1));
@@ -77,15 +122,28 @@ export function projectStlLineArt(mesh: Mesh, view: StlEdgeView, options: LineAr
         const x = Math.max(0, Math.min(gw - 1, col)), y = contour[x] + offset;
         const py = Math.min(gh - 1, Math.floor(y * scale));
         const onModel = Number.isFinite(depths[py * gw + x]);
-        if (options.background || onModel) {
-          run.push([Math.max(0, Math.min(view.width, (col + .5) / scale)), onModel ? y : center + offset]);
+        if (onModel) {
+          run.push([Math.max(0, Math.min(view.width, (col + .5) / scale)), y]);
         } else {
           if (run.length > 1) paths.push(run);
           run = [];
         }
       }
       if (run.length > 1) paths.push(run);
+
+      // Test occlusion at the unwarped camera row, not where the model stroke bends.
+      const y = center + offset;
+      if (!options.background || y < 0 || y > view.height) continue;
+      const py = Math.min(gh - 1, Math.floor(y * scale));
+      let start = 0;
+      for (let x = 0; x <= gw; x++) {
+        if (x < gw && !Number.isFinite(depths[py * gw + x])) continue;
+        if (start < x && start / scale < view.width) {
+          background.push([[start / scale, y], [Math.min(view.width, x / scale), y]]);
+        }
+        start = x + 1;
+      }
     }
   }
-  return clipPaths(paths, { left: 0, right: view.width, bottom: 0, top: view.height }).map(path => simplify([...path], .04));
+  return [...clipPaths(paths, { left: 0, right: view.width, bottom: 0, top: view.height }).map(path => simplify([...path], .04)), ...background, ...(options.silhouette ? traceSilhouette(grid, view) : [])];
 }

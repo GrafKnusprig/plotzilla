@@ -111,7 +111,8 @@ async function restoreArtwork(value: unknown, original?: File): Promise<Artwork>
       (value.is3d !== undefined && typeof value.is3d !== 'boolean') ||
       (value.stlShader !== undefined && value.stlShader !== 'Grease pencil' && value.stlShader !== '3D line art') ||
       (value.stlLineArt !== undefined && (!record(value.stlLineArt) ||
-        (value.stlLineArt.background !== undefined && typeof value.stlLineArt.background !== 'boolean') || !lineArtKeys.every(key => {
+        (value.stlLineArt.background !== undefined && typeof value.stlLineArt.background !== 'boolean') ||
+        (value.stlLineArt.silhouette !== undefined && typeof value.stlLineArt.silhouette !== 'boolean') || !lineArtKeys.every(key => {
         const setting = (value.stlLineArt as Record<string, unknown>)[key];
         const { min, max } = lineArtControls[key];
         return (key === 'strength' && setting === undefined) ||
@@ -431,7 +432,7 @@ function App() {
         const raster = bitmaps?.raster;
         const paths = is3d ? [] : raster ? bitmapPaths(raster, effect, cutoff, options) : await (dxf ? importDxf(file) : importSvg(file));
         const index = loaded.length;
-        loaded.push({ id: crypto.randomUUID(), name: file.name, paths, raster, thresholdRaster: bitmaps?.thresholdRaster, rasterFile: raster ? file : undefined, importedSvg: vector, is3d: is3d || undefined, dxfUnit: dxf ? 'Millimeters' : undefined, originalFile: file, effect, cutoff, options,
+        loaded.push({ id: crypto.randomUUID(), name: file.name, paths, raster, thresholdRaster: bitmaps?.thresholdRaster, rasterFile: raster ? file : undefined, importedSvg: vector, is3d: is3d || undefined, stlShader: is3d ? '3D line art' : undefined, dxfUnit: dxf ? 'Millimeters' : undefined, originalFile: file, effect, cutoff, options,
           x: (bedValid ? width : 200) * (.5 + .18 * Math.sin(index * 2)),
           y: (bedValid ? height : 200) * (.5 + .18 * Math.sin(index * 3)),
           scale: bedValid && !dxf ? Math.min(1, Math.min(width, height) / 120) : 1, angle: 0 });
@@ -1070,7 +1071,7 @@ function App() {
 
         {active?.is3d && active.originalFile && <>
           <StlViewer key={active.id} file={active.originalFile} sharedMesh mesh={stl.results.get(active.id)?.mesh} initialView={active.stlView ?? initialStlView} onViewChange={view => setArt(previous => previous.map(item => item.id === active.id ? { ...item, stlView: view } : item))} />
-          <h3>Shader</h3><label>Shader<select value={active.stlShader ?? 'Grease pencil'} onChange={event => updateSelected({ stlShader: event.currentTarget.value === '3D line art' ? '3D line art' : 'Grease pencil' })}><option>Grease pencil</option><option>3D line art</option></select></label>
+          <h3>Shader</h3><label>Shader<select value={active.stlShader ?? 'Grease pencil'} onChange={event => updateSelected({ stlShader: event.currentTarget.value === '3D line art' ? '3D line art' : 'Grease pencil' })}><option>3D line art</option><option>Grease pencil</option></select></label>
           {active.stlShader === '3D line art' ? (() => {
             const options = active.stlLineArt ?? defaultLineArt;
             return <>{lineArtKeys.map(key => {
@@ -1079,6 +1080,7 @@ function App() {
               return <label key={key}>{label} ({key === 'distance' ? `${value.toFixed(2)} mm` : key === 'weight' ? `×${value + 1}` : `${value}%`})<input type="range" min={min} max={max} step={step} value={value} onChange={event => updateSelected({ stlLineArt: { ...options, [key]: event.currentTarget.valueAsNumber } })} /></label>;
             })}
               <label className="check"><input type="checkbox" checked={options.background} onChange={event => updateSelected({ stlLineArt: { ...options, background: event.currentTarget.checked } })} /> Show background</label>
+              <label className="check"><input type="checkbox" checked={options.silhouette} onChange={event => updateSelected({ stlLineArt: { ...options, silhouette: event.currentTarget.checked } })} /> Show silhouette</label>
             </>;
           })() : <label>Simplify ({(active.stlSimplify ?? 0).toFixed(2)} mm)<input type="range" min={0} max={maxStlSimplify} step={.01} value={active.stlSimplify ?? 0} onChange={event => updateSelected({ stlSimplify: event.currentTarget.valueAsNumber })} /></label>}
           {stlError && <p className="hint" role="status">{stlError}</p>}
