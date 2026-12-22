@@ -16,7 +16,7 @@ Both launchers install dependencies if needed and open Plotzilla in your browser
 
 # Supported filetypes
 
-- **Import:** PNG (`.png`), JPEG (`.jpg`, `.jpeg`), WebP (`.webp`), BMP (`.bmp`), GIF (`.gif`), AVIF (`.avif`), SVG (`.svg`), DXF (`.dxf`, text or binary), and Plotzilla projects (`.zip`, with a compatible `plotzilla.json`).
+- **Import:** PNG (`.png`), JPEG (`.jpg`, `.jpeg`), WebP (`.webp`), BMP (`.bmp`), GIF (`.gif`), AVIF (`.avif`), SVG (`.svg`), DXF (`.dxf`, text or binary), STL (`.stl`, ASCII or binary), and Plotzilla projects (`.zip`, with a compatible `plotzilla.json`).
 - **Export:** G-code (`.gcode`), traced SVG (`.svg`), and Plotzilla projects (`.zip`).
 
 # Features
@@ -85,6 +85,10 @@ Version ranges show the first release with each feature and whether it is still 
 - `Alt`-drag a resize handle to crop without deleting the original. `Reset crop` restores the full artwork.
 - Toolbar controls center artwork on the bed or align selected items along a shared axis.
 
+### Sample rosette (v1.1.0 - latest)
+
+- The workspace starts empty. `Add sample rosette` inserts the example as editable artwork.
+
 ### Draw shapes (v1.0.0 - latest)
 
 - `Line` draws a straight stroke; hold `Ctrl` to snap to 45°.
@@ -97,6 +101,28 @@ Version ranges show the first release with each feature and whether it is still 
 ### Plot-time estimate (v1.0.0 - latest)
 
 - The footer updates the estimated time and stroke count. Time includes drawing, inter-stroke travel, Z moves, and endpoint dwells, but excludes homing, custom commands, and manual pauses.
+
+## 3D artwork
+
+### 3D Object (v1.1.0 - latest)
+
+- Import an STL and select it in the workspace to inspect it in the `3D Object` viewer. Drag or use arrow keys to rotate; Shift-drag, middle-drag, right-drag, or Shift-arrow keys pan. Scroll to zoom; `Reset view` restores the camera.
+- The workspace shows the projected paths. Select the artwork to see its full or cropped camera frame and resize or crop it.
+- The WebGL viewer supports files up to 32 MB, including binary STL files with over 600,000 triangles. Project ZIPs preserve the STL and camera view.
+
+### Shader (v1.1.0 - latest)
+
+- `Grease pencil` projects visible object edges into 2D plot paths and updates them as the camera moves. Hidden-edge removal is approximate; very complex views may exceed the projection limit.
+- `Simplify` suppresses shallow interior mesh edges, trims overlapping portions of near-parallel strokes, and reconnects aligned stroke ends across small gaps before simplifying the remaining paths. It also uses `Line thickness` and artwork scale to remove strokes already covered by longer contours. The slider ranges from 0–5 mm at 100% artwork scale; 0 mm keeps the original projection.
+
+### 3D line art (v1.1.0 - latest)
+
+- `3D line art` draws parallel background lines that bend over the visible contours of the STL.
+- `Line distance` sets the spacing in millimeters at 100% artwork scale.
+- `Noise` varies the gaps between lines and, above ×1 `Weight`, the number of passes per line.
+- `Weight` sets the number of passes at zero noise; ×1 is a single pass, and extra passes are spaced half a pen width apart.
+- `Strength` controls how far lines bend over the model; 0% keeps them straight.
+- `Show background` is on by default. Turn it off to plot only the parts of each line on the visible model.
 
 ## Text and handwriting
 

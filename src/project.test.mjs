@@ -17,6 +17,17 @@ test('project ZIP preserves settings, generated artwork and original file bytes'
   assert.equal(restored.originals[1], undefined);
 });
 
+test('project ZIP preserves 3D artwork and STL bytes', async () => {
+  const original = new File([new Uint8Array([0, 1, 2, 255])], 'model.STL', { type: 'model/stl' });
+  const artwork = [{ name: original.name, is3d: true, paths: [], x: 100, y: 100, scale: 1, angle: 0 }];
+  const bytes = await makeProject({ settings: {} }, artwork, [original]);
+  const restored = await readProject(new Blob([bytes]));
+  assert.deepEqual(restored.artwork, artwork);
+  assert.equal(restored.originals[0].name, original.name);
+  assert.equal(restored.originals[0].type, original.type);
+  assert.deepEqual(new Uint8Array(await restored.originals[0].arrayBuffer()), new Uint8Array(await original.arrayBuffer()));
+});
+
 test('project import rejects ZIPs without a compatible manifest or referenced original', async () => {
   const archive = files => new Blob([zipSync(files)]);
   const manifest = { format: 'plotzilla', version: 1, setup: { settings: {} }, artwork: [{}], assets: [{ path: 'artwork/0.svg', name: 'art.svg', type: 'image/svg+xml' }] };

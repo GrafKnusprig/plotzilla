@@ -12,6 +12,9 @@ import { smoothPaths } from './smooth.ts';
 import { finite, makeProject, readProject, record, validPaths } from './project.ts';
 import { sameFill, useFill } from './useFill.ts';
 import { startPlotJob, type PlotJob, type PlotResult } from './plotJob.ts';
+import { initialStlView, StlViewer, type StlView } from './StlViewer.tsx';
+import { useStlProjection } from './useStlProjection.ts';
+import { defaultLineArt, lineArtControls, lineArtKeys, type LineArt } from './stlLineArt.ts';
 import './style.css';
 
 type Preset = keyof typeof presets;
@@ -20,12 +23,13 @@ const initial: Settings = {
   up: NaN, down: NaN, drawFeed: 600, travelFeed: 1800, zFeed: 300,
 };
 
-type Artwork = { id: string; name: string; paths: Paths; text?: string; alignment?: Alignment; wrap?: boolean; textWidth?: number; textHeight?: number; handwritingStyle?: number; handwriting?: Paths[]; handwritingText?: string; raster?: Raster; thresholdRaster?: Raster; nativeRaster?: Raster; traceOptions?: TraceOptions; smoothing?: number; rasterFile?: File; originalFile?: File; dxfUnit?: DxfUnit; importedSvg?: boolean; traceRaster?: Raster; traced?: boolean; traceCutoff?: number; traceMode?: TraceMode; traceFill?: boolean; crop?: CropRect; effect?: Effect; cutoff?: number; options?: EffectOptions; x: number; y: number; scale: number; angle: number };
+type Artwork = { id: string; name: string; paths: Paths; text?: string; alignment?: Alignment; wrap?: boolean; textWidth?: number; textHeight?: number; handwritingStyle?: number; handwriting?: Paths[]; handwritingText?: string; raster?: Raster; thresholdRaster?: Raster; nativeRaster?: Raster; traceOptions?: TraceOptions; smoothing?: number; rasterFile?: File; originalFile?: File; dxfUnit?: DxfUnit; importedSvg?: boolean; is3d?: boolean; stlView?: StlView; stlSimplify?: number; stlShader?: 'Grease pencil' | '3D line art'; stlLineArt?: LineArt; traceRaster?: Raster; traced?: boolean; traceCutoff?: number; traceMode?: TraceMode; traceFill?: boolean; crop?: CropRect; effect?: Effect; cutoff?: number; options?: EffectOptions; x: number; y: number; scale: number; angle: number };
 const isSvgArtwork = (item: Artwork) => !!(item.importedSvg || item.traced);
 // Threshold paths depend on the machine width and the current artwork scale.
 const bitmapPaths = (raster: Raster, effect: Effect, cutoff?: number, options?: EffectOptions): Paths =>
   effect === 'Threshold' ? [] : rasterPaths(raster, effect, cutoff, options);
-const example: Artwork = { id: 'sample', name: 'Sample rosette', paths: transform(sample, -50, -50, 1, 0), x: 100, y: 100, scale: 1, angle: 0 };
+const maxStlSimplify = 5;
+const rosettePaths = transform(sample, -50, -50, 1, 0);
 const anchors = ['First stroke', 'Bottom left', 'Bottom right', 'Top left', 'Top right', 'Center', 'Pick on preview'] as const;
 type Anchor = typeof anchors[number];
 type HandleMode = 'Resize' | 'Rotate';
@@ -104,6 +108,17 @@ async function restoreArtwork(value: unknown, original?: File): Promise<Artwork>
   }
   if ((value.traceOptions !== undefined && (!record(value.traceOptions) || !Object.values(value.traceOptions).every(finite))) ||
       (value.options !== undefined && !record(value.options)) ||
+      (value.is3d !== undefined && typeof value.is3d !== 'boolean') ||
+      (value.stlShader !== undefined && value.stlShader !== 'Grease pencil' && value.stlShader !== '3D line art') ||
+      (value.stlLineArt !== undefined && (!record(value.stlLineArt) ||
+        (value.stlLineArt.background !== undefined && typeof value.stlLineArt.background !== 'boolean') || !lineArtKeys.every(key => {
+        const setting = (value.stlLineArt as Record<string, unknown>)[key];
+        const { min, max } = lineArtControls[key];
+        return (key === 'strength' && setting === undefined) ||
+          (finite(setting) && setting >= min && setting <= max && (key !== 'weight' || Number.isInteger(setting)));
+      }))) ||
+      (value.stlSimplify !== undefined && (!finite(value.stlSimplify) || value.stlSimplify < 0 || value.stlSimplify > maxStlSimplify)) ||
+      (value.stlView !== undefined && (!record(value.stlView) || !['yaw', 'pitch', 'zoom', 'x', 'y'].every(key => finite((value.stlView as Record<string, unknown>)[key])) || (value.stlView.zoom as number) < .5 || (value.stlView.zoom as number) > 3)) ||
       (value.effect !== undefined && !effects.includes(value.effect as Effect)) ||
       (value.traceMode !== undefined && !traceModes.includes(value.traceMode as TraceMode)) ||
       (value.alignment !== undefined && !alignments.includes(value.alignment as Alignment)) ||
@@ -112,7 +127,9 @@ async function restoreArtwork(value: unknown, original?: File): Promise<Artwork>
   }
   const item = { ...value, id: crypto.randomUUID(), originalFile: original, rasterFile: undefined, raster: undefined, thresholdRaster: undefined, nativeRaster: undefined, traceRaster: undefined } as Artwork;
   if (item.options) item.options = effectOptions(item.options);
-  if (original && !item.importedSvg) {
+  if (item.stlLineArt) item.stlLineArt = { ...defaultLineArt, ...item.stlLineArt };
+  if (item.is3d && !original) throw new Error('Project is missing the STL file for a 3D artwork.');
+  if (original && !item.importedSvg && !item.is3d) {
     const bitmaps = await importBitmapRasters(original);
     Object.assign(item, bitmaps, { rasterFile: original });
     if (value.nativeResolution === true) item.nativeRaster = await importRaster(original, 0);
@@ -144,9 +161,9 @@ function App() {
   const thicknessValid = validPenWidth(Number(thicknessInput));
   const [width, height] = preset === 'Custom' ? [settings.width, settings.height] : presets[preset];
 
-  const [art, setArt] = useState<Artwork[]>([example]);
+  const [art, setArt] = useState<Artwork[]>([]);
   const hatchPresetApplied = useRef(new Set<string>());
-  const [selected, setPrimary] = useState(example.id);
+  const [selected, setPrimary] = useState('');
   const [extraSelection, setExtraSelection] = useState<string[]>([]);
   const setSelected = useCallback((id: string) => { setPrimary(id); setExtraSelection([]); }, []);
   const selection = useMemo(() => new Set([selected, ...extraSelection].filter(Boolean)), [selected, extraSelection]);
@@ -229,12 +246,28 @@ function App() {
     element.addEventListener('wheel', onWheel, { passive: false });
     return () => element.removeEventListener('wheel', onWheel);
   }, [previewValid]);
-  const fillJobs = useMemo(() => art.filter(item => isSvgArtwork(item) && (item.importedSvg || (item.traceMode ?? 'outline') === 'outline') && item.traceFill && item.paths.length).map(item => ({
+  const stlJobs = useMemo(() => art.filter(item => item.is3d && item.originalFile).map(item => {
+    const view = item.stlView ?? initialStlView;
+    const lineArt = item.stlShader === '3D line art' ? item.stlLineArt ?? defaultLineArt : undefined;
+    const tolerance = lineArt ? 0 : item.stlSimplify ?? 0;
+    const penWidth = tolerance > 0 || (lineArt && lineArt.weight > 0) ? lineThickness / item.scale : 0;
+    return { id: item.id, file: item.originalFile!, view, tolerance, penWidth, lineArt, key: JSON.stringify([view, tolerance, penWidth, lineArt]) };
+  }), [art, lineThickness]);
+  const stl = useStlProjection(stlJobs);
+  const stlPending = stlJobs.some(job => stl.results.get(job.id)?.key !== job.key);
+  const stlError = stl.failure ?? stlJobs.map(job => {
+    const result = stl.results.get(job.id);
+    return result?.key === job.key && result.error ? `${art.find(item => item.id === job.id)?.name}: ${result.error}` : undefined;
+  }).find(Boolean) ?? (art.some(item => item.is3d && !item.originalFile) ? 'A 3D artwork is missing its STL file.' : undefined);
+  const fillJobs = useMemo(() => art.filter(item => !item.is3d && isSvgArtwork(item) && (item.importedSvg || (item.traceMode ?? 'outline') === 'outline') && item.traceFill && item.paths.length).map(item => ({
     id: item.id, paths: smoothPaths(item.paths, item.smoothing ?? 0), scale: item.scale, width: lineThickness,
   })), [art, lineThickness]);
   const fills = useFill(fillJobs);
   const drawings = useMemo(() => art.map(item => {
-    let paths = isSvgArtwork(item) ? smoothPaths(item.paths, item.smoothing ?? 0) : item.paths;
+    const stlJob = item.is3d ? stlJobs.find(job => job.id === item.id) : undefined;
+    const stlResult = stlJob && stl.results.get(item.id);
+    const edges = stlResult?.key === stlJob?.key ? stlResult?.paths : undefined;
+    let paths = item.is3d ? edges ?? [] : isSvgArtwork(item) ? smoothPaths(item.paths, item.smoothing ?? 0) : item.paths;
     let rasterError: string | undefined;
     if (item.raster && !item.traced && item.effect === 'Threshold') {
       try {
@@ -255,7 +288,7 @@ function App() {
     const fill = fillJob && entry && sameFill(fillJob, entry.job) ? entry.result : undefined;
     const fillPending = !!fillJob && !fill;
 
-    let w = ink.right - ink.left, h = ink.top - ink.bottom;
+    let w = item.is3d ? 60 * item.scale : ink.right - ink.left, h = item.is3d ? 40 * item.scale : ink.top - ink.bottom;
     let overflow = false;
     const wrapped = item.text !== undefined && item.wrap && !item.handwriting;
     if (wrapped) {
@@ -270,8 +303,8 @@ function App() {
       w = item.raster.width * factor;
       h = item.raster.height * factor;
     }
-    const cx = wrapped || !paths.length ? 0 : (ink.left + ink.right) / 2;
-    const cy = wrapped || !paths.length ? 0 : (ink.bottom + ink.top) / 2;
+    const cx = item.is3d || wrapped || !paths.length ? 0 : (ink.left + ink.right) / 2;
+    const cy = item.is3d || wrapped || !paths.length ? 0 : (ink.bottom + ink.top) / 2;
     const hw = Math.max(.25, w / 2), hh = Math.max(.25, h / 2);
     const fullRect = { left: cx - hw, right: cx + hw, bottom: cy - hh, top: cy + hh };
     const crop = item.crop && {
@@ -280,13 +313,13 @@ function App() {
     };
     const rect = crop ?? fullRect;
     const { left, right, bottom, top } = rect;
-    const frame = crop || wrapped || paths.length || item.raster ? transform([[[left, bottom], [right, bottom], [right, top], [left, top]]], item.x, item.y, 1, item.angle)[0] : undefined;
+    const frame = crop || wrapped || paths.length || item.raster || item.is3d ? transform([[[left, bottom], [right, bottom], [right, top], [left, top]]], item.x, item.y, 1, item.angle)[0] : undefined;
     const combined = fill?.paths ? [...local, ...fill.paths] : local;
     const visible = crop ? clipPaths(combined, crop) : combined;
     const source = transform(visible, item.x, item.y, 1, item.angle);
     return { item, source, frame, rect, fullRect, overflow: overflow && !crop, w, h, rasterError, fillError: fill?.error, fillPending,
       batches: crop ? previewBatches(visible) : [...previewBatches(local), ...(fill?.batches ?? [])] };
-  }), [art, fillJobs, fills, lineThickness]);
+  }), [art, fillJobs, fills, lineThickness, stlJobs, stl.results]);
   const allPaths = useMemo(() => drawings.flatMap(drawing => drawing.source), [drawings]);
   const reach = reachableArea({ ...settings, width, height });
   const usableWidth = Math.max(0, reach.right - reach.left);
@@ -297,6 +330,8 @@ function App() {
   const start = allPaths.length && previewValid ? startPoint(anchor, box, allPaths[0][0], picked) : undefined;
   const fillPending = drawings.some(drawing => drawing.fillPending);
   const request = useMemo((): { job?: PlotJob; error?: string } => {
+    if (stlError) return { error: stlError };
+    if (stlPending) return {};
     if (traceError && drawings.some(({ item }) => item.id === traceError.id && item.traced)) return { error: traceError.message };
     const invalid = drawings.find(drawing => drawing.rasterError || drawing.fillError);
     if (invalid) return { error: invalid.rasterError ?? invalid.fillError };
@@ -304,11 +339,16 @@ function App() {
     if (drawings.some(drawing => drawing.overflow)) return { error: 'Text extends outside its box. Enlarge the box or reduce the font size.' };
     if (anchor === 'Pick on preview' && !start) return { error: 'Pick a start point or enter its coordinates.' };
     return { job: [allPaths, { ...settings, width, height }, anchor === 'First stroke' && !pause ? undefined : start, pause, snippets, dynamicPen, endpointDwells, dwellMin, dwellMax, false, flavor, liftWhileTraveling, lowerWhileTraveling, optimizeTravel] };
-  }, [drawings, tracing, traceError, fillPending, allPaths, settings, width, height, anchor, start?.[0], start?.[1], pause, snippets, dynamicPen, endpointDwells, dwellMin, dwellMax, flavor, liftWhileTraveling, lowerWhileTraveling, optimizeTravel]);
+  }, [drawings, tracing, traceError, fillPending, stlPending, stlError, allPaths, settings, width, height, anchor, start?.[0], start?.[1], pause, snippets, dynamicPen, endpointDwells, dwellMin, dwellMax, flavor, liftWhileTraveling, lowerWhileTraveling, optimizeTravel]);
   const [estimate, setEstimate] = useState<{ job: PlotJob; result: PlotResult }>();
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string>();
   const cancelExport = useRef<() => void>(undefined);
+  const currentJob = useRef(request.job);
+  currentJob.current = request.job;
+  useEffect(() => {
+    if (cancelExport.current) { cancelExport.current(); cancelExport.current = undefined; setExporting(false); }
+  }, [request.job]);
   useEffect(() => () => cancelExport.current?.(), []);
   useEffect(() => {
     const job = request.job;
@@ -321,10 +361,21 @@ function App() {
   const seconds = result && 'seconds' in result ? result.seconds : undefined;
   const plotError = request.error ?? (result && 'error' in result ? result.error : undefined);
 
+  function addRosette() {
+    const id = crypto.randomUUID();
+    setArt(previous => [...previous, {
+      id, name: 'Sample rosette', paths: rosettePaths, x: bedValid ? width / 2 : 100,
+      y: bedValid ? height / 2 : 100, scale: bedValid ? Math.min(1, Math.min(width, height) / 100) : 1, angle: 0,
+    }]);
+    setSelected(id);
+    setHandleMode('Resize');
+    setPanel('Artwork');
+  }
+
   function addText() {
     const id = crypto.randomUUID();
     const text = 'Text';
-    setArt(previous => [...previous.filter(item => item.id !== example.id), {
+    setArt(previous => [...previous, {
       id, name: text, text, paths: [], x: bedValid ? width / 2 : 100,
       y: bedValid ? height / 2 : 100, scale: 1, angle: 0,
     }]);
@@ -374,12 +425,13 @@ function App() {
     for (const file of files) {
       try {
         const dxf = /\.dxf$/i.test(file.name);
+        const is3d = /\.stl$/i.test(file.name);
         const vector = dxf || file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
-        const bitmaps = vector ? undefined : await importBitmapRasters(file);
+        const bitmaps = vector || is3d ? undefined : await importBitmapRasters(file);
         const raster = bitmaps?.raster;
-        const paths = raster ? bitmapPaths(raster, effect, cutoff, options) : await (dxf ? importDxf(file) : importSvg(file));
+        const paths = is3d ? [] : raster ? bitmapPaths(raster, effect, cutoff, options) : await (dxf ? importDxf(file) : importSvg(file));
         const index = loaded.length;
-        loaded.push({ id: crypto.randomUUID(), name: file.name, paths, raster, thresholdRaster: bitmaps?.thresholdRaster, rasterFile: raster ? file : undefined, importedSvg: vector, dxfUnit: dxf ? 'Millimeters' : undefined, originalFile: file, effect, cutoff, options,
+        loaded.push({ id: crypto.randomUUID(), name: file.name, paths, raster, thresholdRaster: bitmaps?.thresholdRaster, rasterFile: raster ? file : undefined, importedSvg: vector, is3d: is3d || undefined, dxfUnit: dxf ? 'Millimeters' : undefined, originalFile: file, effect, cutoff, options,
           x: (bedValid ? width : 200) * (.5 + .18 * Math.sin(index * 2)),
           y: (bedValid ? height : 200) * (.5 + .18 * Math.sin(index * 3)),
           scale: bedValid && !dxf ? Math.min(1, Math.min(width, height) / 120) : 1, angle: 0 });
@@ -388,7 +440,7 @@ function App() {
       }
     }
     if (loaded.length) {
-      setArt(previous => [...previous.filter(item => item.id !== example.id), ...loaded]);
+      setArt(previous => [...previous, ...loaded]);
       setSelected(loaded[loaded.length - 1].id);
       setHandleMode('Resize');
       setPanel('Artwork');
@@ -644,7 +696,7 @@ function App() {
         const { left, right, bottom, top } = bounds([path]);
         const x = (left + right) / 2, y = (bottom + top) / 2;
         const id = crypto.randomUUID();
-        setArt(previous => [...previous.filter(item => item.id !== example.id), { id, name: drawing.tool, paths: transform([path], -x, -y, 1, 0), x, y, angle: 0, scale: 1 }]);
+        setArt(previous => [...previous, { id, name: drawing.tool, paths: transform([path], -x, -y, 1, 0), x, y, angle: 0, scale: 1 }]);
         setSelected(id);
         setHandleMode('Resize');
         setTool(undefined);
@@ -846,7 +898,8 @@ function App() {
 
   async function download() {
     if (!request.job || seconds === undefined || exporting) return;
-    const job = [...request.job] as PlotJob;
+    const originalJob = request.job;
+    const job = [...originalJob] as PlotJob;
     job[9] = true;
     const name = 'plotzilla.gcode';
     const browser = window as Window & {
@@ -867,12 +920,17 @@ function App() {
       }
       return;
     }
+    if (currentJob.current !== originalJob) { setExporting(false); return; }
     cancelExport.current = startPlotJob(job, async result => {
+      cancelExport.current = undefined;
       try {
+        if (currentJob.current !== originalJob) return;
         if ('error' in result) throw new Error(result.error);
         if (handle) {
           const file = await handle.createWritable();
+          if (currentJob.current !== originalJob) { await file.abort(); return; }
           await file.write(result.gcode);
+          if (currentJob.current !== originalJob) { await file.abort(); return; }
           await file.close();
         } else {
           downloadFile(result.gcode, 'text/plain', name);
@@ -897,11 +955,14 @@ function App() {
         <div className="toolbar" aria-label="Artwork controls">
           <label className="import icon-control" title={importing ? 'Importing…' : 'Import'}>
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4" /></svg>
-                      <input aria-label={importing ? 'Importing artwork' : 'Import artwork'} type="file" multiple accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,image/avif,image/svg+xml,.svg,.dxf,application/dxf,application/zip,.zip" disabled={importing} onChange={event => {
+                      <input aria-label={importing ? 'Importing artwork' : 'Import artwork'} type="file" multiple accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,image/avif,image/svg+xml,.svg,.dxf,application/dxf,.stl,model/stl,application/zip,.zip" disabled={importing} onChange={event => {
             const files = Array.from(event.currentTarget.files ?? []);
             event.currentTarget.value = '';
             if (files.length) void loadImages(files);
           }} /></label>
+          <button type="button" className="secondary icon-control" onClick={addRosette} aria-label="Add sample rosette" title="Add sample rosette">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5C16 0 21 5 19 9C25 11 22 17 18 17C17 23 10 23 9 18C3 20 0 14 5 11C2 5 8 1 12 5Z" /><circle cx="12" cy="12" r="3" /></svg>
+          </button>
           <button type="button" className="secondary icon-control" onClick={addText} aria-label="Add text" title="Add text">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V4h14v3M10 4v15m-4 0h8m3-4h6m-3-3v6" /></svg>
           </button>
@@ -959,7 +1020,7 @@ function App() {
           </svg> : <p role="status">Enter valid bed dimensions and pen offsets.</p>}
           {dropDepth > 0 && !importing && <div className="drop-overlay">Drop file here</div>}
         </div>
-        <footer><span>Origin: lower left</span><span>{Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0 ? `${width} × ${height} mm${previewValid ? ` (${Number(usableWidth.toFixed(3))} × ${Number(usableHeight.toFixed(3))} mm)` : ''}` : 'Invalid bed size'}</span><span title="Uses commanded speeds and assumed acceleration (XY: 500 mm/s², Z: 100 mm/s²), with slowdown at corners. Actual firmware settings may differ. Excludes initial travel, homing, custom G-code and manual pauses.">{fillPending ? 'Calculating fill…' : seconds !== undefined ? `Estimated plot time: ${formatDuration(seconds)} · ${allPaths.length.toLocaleString()} strokes` : request.job && !plotError ? 'Estimating plot time…' : 'Estimated plot time: —'}</span></footer>
+        <footer><span>Origin: lower left</span><span>{Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0 ? `${width} × ${height} mm${previewValid ? ` (${Number(usableWidth.toFixed(3))} × ${Number(usableHeight.toFixed(3))} mm)` : ''}` : 'Invalid bed size'}</span><span title="Uses commanded speeds and assumed acceleration (XY: 500 mm/s², Z: 100 mm/s²), with slowdown at corners. Actual firmware settings may differ. Excludes initial travel, homing, custom G-code and manual pauses.">{stlPending && !stlError ? 'Projecting 3D artwork…' : fillPending ? 'Calculating fill…' : seconds !== undefined ? `Estimated plot time: ${formatDuration(seconds)} · ${allPaths.length.toLocaleString()} strokes` : request.job && !plotError ? 'Estimating plot time…' : 'Estimated plot time: —'}</span></footer>
       </section>
       <aside aria-labelledby="settings-title">
         <h2 id="settings-title" className="eyebrow">SETTINGS</h2>
@@ -1006,6 +1067,22 @@ function App() {
                 </>}
         </section>
         <section hidden={panel !== 'Artwork'}>
+
+        {active?.is3d && active.originalFile && <>
+          <StlViewer key={active.id} file={active.originalFile} sharedMesh mesh={stl.results.get(active.id)?.mesh} initialView={active.stlView ?? initialStlView} onViewChange={view => setArt(previous => previous.map(item => item.id === active.id ? { ...item, stlView: view } : item))} />
+          <h3>Shader</h3><label>Shader<select value={active.stlShader ?? 'Grease pencil'} onChange={event => updateSelected({ stlShader: event.currentTarget.value === '3D line art' ? '3D line art' : 'Grease pencil' })}><option>Grease pencil</option><option>3D line art</option></select></label>
+          {active.stlShader === '3D line art' ? (() => {
+            const options = active.stlLineArt ?? defaultLineArt;
+            return <>{lineArtKeys.map(key => {
+              const { label, min, max, step } = lineArtControls[key];
+              const value = options[key];
+              return <label key={key}>{label} ({key === 'distance' ? `${value.toFixed(2)} mm` : key === 'weight' ? `×${value + 1}` : `${value}%`})<input type="range" min={min} max={max} step={step} value={value} onChange={event => updateSelected({ stlLineArt: { ...options, [key]: event.currentTarget.valueAsNumber } })} /></label>;
+            })}
+              <label className="check"><input type="checkbox" checked={options.background} onChange={event => updateSelected({ stlLineArt: { ...options, background: event.currentTarget.checked } })} /> Show background</label>
+            </>;
+          })() : <label>Simplify ({(active.stlSimplify ?? 0).toFixed(2)} mm)<input type="range" min={0} max={maxStlSimplify} step={.01} value={active.stlSimplify ?? 0} onChange={event => updateSelected({ stlSimplify: event.currentTarget.valueAsNumber })} /></label>}
+          {stlError && <p className="hint" role="status">{stlError}</p>}
+        </>}
         {active?.text !== undefined && <>
           <h3>{activeHandwriting ? 'Handwriting' : 'Drafting text'}</h3>
           <label>Text<textarea rows={3} maxLength={500} value={active.text} disabled={converting === active.id} spellCheck={false} onChange={event => {

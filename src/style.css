@@ -18,6 +18,8 @@ main { padding: .75rem; display: grid; grid-template-columns: minmax(0, 1fr) cla
 .setup-nav input:checked + span { background: #382723; color: var(--accent); }
 .setup-nav input:focus-visible + span { outline: 2px solid var(--accent); }
 .setup-body { flex: 1; min-height: 0; }
+.stl-viewer { display: block; width: 100%; aspect-ratio: 3 / 2; background: var(--well); border: 1px solid var(--border); border-radius: .65rem; cursor: grab; touch-action: none; }
+.stl-viewer:active { cursor: grabbing; }
 .export-panel { border-top: 1px solid var(--border); margin-top: .5rem; }
 .export-split { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px; margin-top: .5rem; }
 .export-split > button:first-child { border-radius: .55rem 0 0 .55rem; }
@@ -72,6 +74,7 @@ button:disabled { background: #3a302e; color: var(--muted); cursor: not-allowed;
 .stage svg { touch-action: none; user-select: none; }
 .bed { fill: var(--panel); stroke: #80675b; }
 .art-hit { fill: transparent; }
+
 [data-art] { cursor: move; }
 .selected-art .art-hit { stroke: var(--accent); }
 .art-hit.overflow { stroke: var(--red); stroke-dasharray: 3 3; }
