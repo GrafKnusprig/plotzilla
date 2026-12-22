@@ -6,6 +6,7 @@ import { defaultPenWidth, effectLimits, effectOptions, effects, hatchLayers, imp
 import { alignments, defaultFontSize, fitTextBox, textPaths, unsupportedText, wrapText, type Alignment } from './text.ts';
 import { generateHandwriting, handwritingPaths, handwritingStyles, HandwritingUnavailable, installHandwriting } from './handwriting.ts';
 import { importSvg } from './svg.ts';
+import { dxfUnits, importDxf, type DxfUnit } from './dxf.ts';
 import { pathsToSvg, traceModes, type TraceMode, type TraceOptions } from './trace.ts';
 import { smoothPaths } from './smooth.ts';
 import { finite, makeProject, readProject, record, validPaths } from './project.ts';
@@ -19,7 +20,7 @@ const initial: Settings = {
   up: NaN, down: NaN, drawFeed: 600, travelFeed: 1800, zFeed: 300,
 };
 
-type Artwork = { id: string; name: string; paths: Paths; text?: string; alignment?: Alignment; wrap?: boolean; textWidth?: number; textHeight?: number; handwritingStyle?: number; handwriting?: Paths[]; handwritingText?: string; raster?: Raster; thresholdRaster?: Raster; nativeRaster?: Raster; traceOptions?: TraceOptions; smoothing?: number; rasterFile?: File; originalFile?: File; importedSvg?: boolean; traceRaster?: Raster; traced?: boolean; traceCutoff?: number; traceMode?: TraceMode; traceFill?: boolean; crop?: CropRect; effect?: Effect; cutoff?: number; options?: EffectOptions; x: number; y: number; scale: number; angle: number };
+type Artwork = { id: string; name: string; paths: Paths; text?: string; alignment?: Alignment; wrap?: boolean; textWidth?: number; textHeight?: number; handwritingStyle?: number; handwriting?: Paths[]; handwritingText?: string; raster?: Raster; thresholdRaster?: Raster; nativeRaster?: Raster; traceOptions?: TraceOptions; smoothing?: number; rasterFile?: File; originalFile?: File; dxfUnit?: DxfUnit; importedSvg?: boolean; traceRaster?: Raster; traced?: boolean; traceCutoff?: number; traceMode?: TraceMode; traceFill?: boolean; crop?: CropRect; effect?: Effect; cutoff?: number; options?: EffectOptions; x: number; y: number; scale: number; angle: number };
 const isSvgArtwork = (item: Artwork) => !!(item.importedSvg || item.traced);
 // Threshold paths depend on the machine width and the current artwork scale.
 const bitmapPaths = (raster: Raster, effect: Effect, cutoff?: number, options?: EffectOptions): Paths =>
@@ -105,7 +106,8 @@ async function restoreArtwork(value: unknown, original?: File): Promise<Artwork>
       (value.options !== undefined && !record(value.options)) ||
       (value.effect !== undefined && !effects.includes(value.effect as Effect)) ||
       (value.traceMode !== undefined && !traceModes.includes(value.traceMode as TraceMode)) ||
-      (value.alignment !== undefined && !alignments.includes(value.alignment as Alignment))) {
+      (value.alignment !== undefined && !alignments.includes(value.alignment as Alignment)) ||
+            (value.dxfUnit !== undefined && (typeof value.dxfUnit !== 'string' || !Object.hasOwn(dxfUnits, value.dxfUnit)))) {
     throw new Error('Project contains incompatible artwork settings.');
   }
   const item = { ...value, id: crypto.randomUUID(), originalFile: original, rasterFile: undefined, raster: undefined, thresholdRaster: undefined, nativeRaster: undefined, traceRaster: undefined } as Artwork;
@@ -150,6 +152,8 @@ function App() {
   const selection = useMemo(() => new Set([selected, ...extraSelection].filter(Boolean)), [selected, extraSelection]);
   const [tool, setTool] = useState<ShapeTool>();
   const [draft, setDraft] = useState<readonly Point[]>([]);
+  const [selectionBox, setSelectionBox] = useState<CropRect>();
+  const marquee = useRef<{ id: number; start: Point; screen: Point } | null>(null);
   const sketch = useRef<{ id: number; start: Point; tool: ShapeTool } | null>(null);
   const [handleMode, setHandleMode] = useState<HandleMode>('Resize');
   const [anchor, setAnchor] = useState(saved.anchor);
@@ -202,7 +206,7 @@ function App() {
     const onWheel = (event: WheelEvent) => {
       if (!event.deltaY) return;
       event.preventDefault();
-      if (drag.current || pan.current || sketch.current) return;
+      if (drag.current || pan.current || sketch.current || marquee.current) return;
       const matrix = element.getScreenCTM();
       if (!matrix) return;
       const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
@@ -369,15 +373,16 @@ function App() {
     const loaded: Artwork[] = [], errors: string[] = [];
     for (const file of files) {
       try {
-        const vector = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+        const dxf = /\.dxf$/i.test(file.name);
+        const vector = dxf || file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
         const bitmaps = vector ? undefined : await importBitmapRasters(file);
         const raster = bitmaps?.raster;
-        const paths = raster ? bitmapPaths(raster, effect, cutoff, options) : await importSvg(file);
+        const paths = raster ? bitmapPaths(raster, effect, cutoff, options) : await (dxf ? importDxf(file) : importSvg(file));
         const index = loaded.length;
-        loaded.push({ id: crypto.randomUUID(), name: file.name, paths, raster, thresholdRaster: bitmaps?.thresholdRaster, rasterFile: raster ? file : undefined, importedSvg: vector, originalFile: file, effect, cutoff, options,
+        loaded.push({ id: crypto.randomUUID(), name: file.name, paths, raster, thresholdRaster: bitmaps?.thresholdRaster, rasterFile: raster ? file : undefined, importedSvg: vector, dxfUnit: dxf ? 'Millimeters' : undefined, originalFile: file, effect, cutoff, options,
           x: (bedValid ? width : 200) * (.5 + .18 * Math.sin(index * 2)),
           y: (bedValid ? height : 200) * (.5 + .18 * Math.sin(index * 3)),
-          scale: bedValid ? Math.min(1, Math.min(width, height) / 120) : 1, angle: 0 });
+          scale: bedValid && !dxf ? Math.min(1, Math.min(width, height) / 120) : 1, angle: 0 });
       } catch (error) {
         errors.push(`${file.name}: ${error instanceof Error ? error.message : 'Could not load image.'}`);
       }
@@ -461,7 +466,7 @@ function App() {
   }
 
   function begin(event: PointerEvent<SVGSVGElement>) {
-    if (!previewValid || drag.current || pan.current || sketch.current) return;
+    if (!previewValid || drag.current || pan.current || sketch.current || marquee.current) return;
     if (event.button === 1) {
       event.preventDefault();
       const inverse = event.currentTarget.getScreenCTM()?.inverse();
@@ -489,7 +494,11 @@ function App() {
     const target = event.target as Element;
     const id = target.closest('[data-art]')?.getAttribute('data-art');
     const item = art.find(candidate => candidate.id === id);
-    if (!item) { setSelected(''); return; }
+    if (!item) {
+      marquee.current = { id: event.pointerId, start: point, screen: [event.clientX, event.clientY] };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
     const wasSelected = selection.has(item.id);
     if (event.shiftKey && !target.closest('[data-handle]')) {
       const ids = [...selection].filter(id => id !== item.id);
@@ -517,7 +526,18 @@ function App() {
     return drawShape(drawing.tool, drawing.start, [Math.max(0, Math.min(width, point[0])), Math.max(0, Math.min(height, point[1]))], drawing.tool === 'Line' ? event.ctrlKey : event.shiftKey);
   }
 
+  function marqueeRect(event: PointerEvent<SVGSVGElement>) {
+    const active = marquee.current;
+    if (!active || active.id !== event.pointerId || Math.hypot(event.clientX - active.screen[0], event.clientY - active.screen[1]) < 3) return;
+    const point = pointer(event);
+    if (point) return bounds([[active.start, point]]);
+  }
+
   function move(event: PointerEvent<SVGSVGElement>) {
+    if (marquee.current?.id === event.pointerId) {
+      setSelectionBox(marqueeRect(event));
+      return;
+    }
     const drawing = sketch.current;
     if (drawing?.id === event.pointerId) {
       setDraft(shapeAt(event, drawing));
@@ -587,6 +607,10 @@ function App() {
   }
 
   function clearDrag(pointerId: number) {
+    if (marquee.current?.id === pointerId) {
+      marquee.current = null;
+      setSelectionBox(undefined);
+    }
     if (sketch.current?.id === pointerId) {
       sketch.current = null;
       setDraft([]);
@@ -602,6 +626,17 @@ function App() {
   }
 
   function endDrag(event: PointerEvent<SVGSVGElement>) {
+    if (marquee.current?.id === event.pointerId) {
+      const rect = marqueeRect(event);
+      const ids = rect ? drawings.filter(({ frame }) => frame?.every(([x, y]) =>
+        x >= rect.left && x <= rect.right && y >= rect.bottom && y <= rect.top,
+      )).map(({ item }) => item.id) : [];
+      setPrimary(ids[0] ?? '');
+      setExtraSelection(ids.slice(1));
+      setHandleMode('Resize');
+      clearDrag(event.pointerId);
+      return;
+    }
     const drawing = sketch.current;
     if (drawing?.id === event.pointerId) {
       const path = shapeAt(event, drawing);
@@ -862,7 +897,7 @@ function App() {
         <div className="toolbar" aria-label="Artwork controls">
           <label className="import icon-control" title={importing ? 'Importing…' : 'Import'}>
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4" /></svg>
-                      <input aria-label={importing ? 'Importing artwork' : 'Import artwork'} type="file" multiple accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,image/avif,image/svg+xml,.svg,application/zip,.zip" disabled={importing} onChange={event => {
+                      <input aria-label={importing ? 'Importing artwork' : 'Import artwork'} type="file" multiple accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,image/avif,image/svg+xml,.svg,.dxf,application/dxf,application/zip,.zip" disabled={importing} onChange={event => {
             const files = Array.from(event.currentTarget.files ?? []);
             event.currentTarget.value = '';
             if (files.length) void loadImages(files);
@@ -916,6 +951,7 @@ function App() {
                     : <circle key={i} data-handle="rotate" cx={x} cy={-y} r={size} vectorEffect="non-scaling-stroke" />)}
                 </g>;
               })}
+              {selectionBox && <rect className="selection-box" x={selectionBox.left} y={-selectionBox.top} width={selectionBox.right - selectionBox.left} height={selectionBox.top - selectionBox.bottom} vectorEffect="non-scaling-stroke" />}
               {draft.length > 0 && <g className="plot-strokes" strokeWidth={lineThickness} pointerEvents="none"><polyline points={draft.map(([x, y]) => `${x},${-y}`).join(' ')} /></g>}
               {allPaths.length > 0 && <rect className="plot-area" x={box.left} y={-box.top} width={box.right - box.left} height={box.top - box.bottom} vectorEffect="non-scaling-stroke" />}
               {start && <path className="start-point" d="M-1 -1 L1 1 M-1 1 L1 -1" transform={`translate(${start[0]} ${-start[1]}) scale(${Math.min(width, height) * .009 / view.zoom})`} vectorEffect="non-scaling-stroke" />}
@@ -1120,6 +1156,17 @@ function App() {
           </>}
           {activeDrawing?.rasterError ? <p className="hint" role="status">{activeDrawing.rasterError}</p>
             : activeDrawing?.source.length === 0 && <p className="hint" role="status">No strokes for this image. Try a different effect or cutoff.</p>}
+        </section>}
+        {active?.dxfUnit && <section aria-labelledby="dxf-title">
+          <h3 id="dxf-title">DXF</h3>
+          <label>Unit<select value={active.dxfUnit} onChange={event => {
+            const dxfUnit = event.currentTarget.value as DxfUnit;
+            const ratio = dxfUnits[dxfUnit] / dxfUnits[active.dxfUnit!];
+            const crop = active.crop;
+            updateSelected({ dxfUnit, paths: transform(active.paths, 0, 0, ratio, 0), crop: crop && {
+              left: crop.left * ratio, right: crop.right * ratio, top: crop.top * ratio, bottom: crop.bottom * ratio,
+            } });
+          }}>{Object.keys(dxfUnits).map(unit => <option key={unit}>{unit}</option>)}</select></label>
         </section>}
         <h3>Placement</h3>
         {active && <div className="fields">{([

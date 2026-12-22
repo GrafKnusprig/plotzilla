@@ -1,6 +1,6 @@
 ![Plotzilla](logo/plotzilla-splash.png)
 
-## Run Plotzilla
+# Run Plotzilla
 
 Install Node.js 24 LTS, then launch Plotzilla from the project folder:
 
@@ -9,10 +9,15 @@ Install Node.js 24 LTS, then launch Plotzilla from the project folder:
 
 Both launchers install dependencies if needed and open Plotzilla in your browser. Press `Ctrl+C` in the launcher window to stop the server.
 
-## External components
+# External components
 
 - **Handwriting:** The optional handwriting feature uses the pretrained model and style samples from [sjvasquez/handwriting-synthesis](https://github.com/sjvasquez/handwriting-synthesis). The model is not bundled or tracked as a Git submodule. Plotzilla offers an in-app installer on Windows x64; see the [handwriting setup guide](planning/handwriting.md) for manual setup on macOS and other platforms. Drafting text works without the model or Python.
 - **Drafting font:** Plotzilla uses Dr. A. V. Hershey’s Futural stroke data from [hersheytextjs](https://github.com/techninja/hersheytextjs), bundled in [`src/hershey.ts`](src/hershey.ts).
+
+# Supported filetypes
+
+- **Import:** PNG (`.png`), JPEG (`.jpg`, `.jpeg`), WebP (`.webp`), BMP (`.bmp`), GIF (`.gif`), AVIF (`.avif`), SVG (`.svg`), DXF (`.dxf`, text or binary), and Plotzilla projects (`.zip`, with a compatible `plotzilla.json`).
+- **Export:** G-code (`.gcode`), traced SVG (`.svg`), and Plotzilla projects (`.zip`).
 
 # Features
 
@@ -67,14 +72,10 @@ Version ranges show the first release with each feature and whether it is still 
 
 - The dark workspace shows the bed, artwork bounds, and start point. Scroll to zoom; middle-drag to pan.
 
-### Import images and SVGs (v1.0.0 - latest)
-
-- `Import` accepts multiple PNG, JPEG, WebP, BMP, GIF, AVIF, and SVG files. You can also drop files on the preview.
-- SVG import reads paths, basic shapes, curves, and group transforms. Convert SVG text and referenced symbols to paths first.
-
 ### Select, move, resize, and rotate (v1.0.0 - latest)
 
 - Click to select, drag to move, and click again to switch corner handles between resize and rotation. Hold `Ctrl` while rotating to snap to 15°.
+- Drag from empty space to select artwork fully inside the selection box.
 - `Shift`-click selects multiple items; `Ctrl+A` or `Cmd+A` selects all. `Delete` or `Backspace` removes the selection.
 - Arrow keys nudge selected artwork by 1 mm, or 10 mm with `Shift`. `Ctrl` or `Cmd` with an arrow key rotates in 15° steps.
 - `Center X/Y`, `Scale`, and `Rotation` allow exact placement.

@@ -82,7 +82,8 @@ button:disabled { background: #3a302e; color: var(--muted); cursor: not-allowed;
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath id='arrow' d='M19 11a7 7 0 1 0-2 6M19 6v5h-5' fill='none' stroke-linecap='round' stroke-linejoin='round' stroke='%23141414' stroke-width='4'/%3E%3Cpath d='M19 11a7 7 0 1 0-2 6M19 6v5h-5' fill='none' stroke-linecap='round' stroke-linejoin='round' stroke='white' stroke-width='2'/%3E%3C/svg%3E") 12 12, grab;
 }
 .stage .panning, .stage .panning [data-art], .stage .panning [data-handle] { cursor: grabbing; }
-.plot-area, .start-point { pointer-events: none; }
+.plot-area, .start-point, .selection-box { pointer-events: none; }
+.selection-box { fill: var(--accent); fill-opacity: .12; stroke: var(--accent); stroke-dasharray: 4 3; }
 .plot-area { fill: none; stroke: var(--red); stroke-dasharray: 6 4; }
 .start-point { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; }
 @media (min-width: 761px) and (min-height: 520px) {
