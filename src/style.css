@@ -22,8 +22,9 @@ main { padding: .75rem; display: grid; grid-template-columns: minmax(0, 1fr) cla
 .title, footer { display: flex; justify-content: space-between; align-items: center; gap: .75rem; flex-wrap: wrap; }
 h1, h2 { margin: .15rem 0 .65rem; letter-spacing: -.045em; }
 h3 { font-size: .9rem; margin: .75rem 0 .45rem; }
-.stage { min-height: 240px; height: min(60vh, 660px); display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; background: var(--well); border-radius: .65rem; padding: .75rem; }
+.stage { position: relative; min-height: 240px; height: min(60vh, 660px); display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; background: var(--well); border-radius: .65rem; padding: .75rem; }
 .stage svg { display: block; width: 100%; height: 100%; min-height: 0; }
+.drop-overlay { position: absolute; inset: 0; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: inherit; background: rgb(22 15 15 / 84%); color: var(--accent); font-size: 1.25rem; font-weight: 750; pointer-events: none; }
 .plot-strokes { fill: none; stroke: white; stroke-linecap: round; stroke-linejoin: round; }
 footer, .hint, label { color: var(--muted); font-size: .82rem; }
 footer { margin-top: 1rem; }

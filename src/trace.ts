@@ -1,6 +1,6 @@
 import ClipperLib from 'clipper-lib';
 import { bounds, type Paths, type Point } from './plot.ts';
-import { maxPenWidth, minPenWidth, rasterPaths, validPenWidth, type Raster } from './raster.ts';
+import { bayerDot, sampleRaster, maxPenWidth, minPenWidth, rasterPaths, validPenWidth, type Raster } from './raster.ts';
 
 // Keep the outline corners while removing points within the pen-width tolerance.
 function simplify(path: readonly Point[], tolerance: number): Point[] {
@@ -25,7 +25,177 @@ function simplify(path: readonly Point[], tolerance: number): Point[] {
   return path.filter((_, index) => keep[index]);
 }
 
-export function traceBitmap(raster: Raster, cutoff: number): Paths {
+export const traceModes = ['outline', 'centerline', 'dithered'] as const;
+export type TraceMode = typeof traceModes[number];
+
+export type TraceOptions = { faint?: number; cleanup?: number; darkness?: number; density?: number; mergeDistance?: number };
+
+function ditheredPaths(raster: Raster, { darkness = 150, density = 100, mergeDistance = 2 }: TraceOptions): Paths {
+  const { width, height } = raster;
+  const factor = Math.max(.1, Math.min(5, density / 100));
+  const cols = Math.max(1, Math.round(width * factor)), rows = Math.max(1, Math.round(height * factor));
+  if (cols * rows > 4_000_000) throw new Error('Dither grid is too large. Lower density or turn off native resolution.');
+  const mask = new Uint8Array(cols * rows);
+  let dots = 0;
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
+    if (!bayerDot(x, y, sampleRaster(raster, (x + .5) * width / cols, (y + .5) * height / rows), darkness)) continue;
+    mask[y * cols + x] = 1;
+    if (++dots > 500_000) throw new Error('Dither trace has more than 500,000 dots. Lower darkness or density.');
+  }
+  const radius = Math.max(1, Math.min(8, mergeDistance));
+  const neighbors: { dx: number; dy: number; distance: number }[] = [];
+  for (let dy = -Math.floor(radius); dy <= radius; dy++) for (let dx = -Math.floor(radius); dx <= radius; dx++) {
+    const distance = Math.hypot(dx, dy);
+    if (distance > 0 && distance <= radius) neighbors.push({ dx, dy, distance });
+  }
+  neighbors.sort((a, b) => a.distance - b.distance);
+  const mm = 70 / Math.max(width, height);
+  const point = (p: number): Point => [((p % cols + .5) / cols - .5) * width * mm, (.5 - (Math.floor(p / cols) + .5) / rows) * height * mm];
+  function extend(seed: number) {
+    const points: Point[] = [];
+    let p = seed;
+    while (true) {
+      const x = p % cols, y = Math.floor(p / cols);
+      const next = neighbors.find(({ dx, dy }) => x + dx >= 0 && x + dx < cols && y + dy >= 0 && y + dy < rows && mask[p + dy * cols + dx]);
+      if (!next) return points;
+      p += next.dy * cols + next.dx;
+      mask[p] = 0;
+      points.push(point(p));
+    }
+  }
+  const paths: Point[][] = [];
+  for (let p = 0; p < mask.length; p++) {
+    if (!mask[p]) continue;
+    mask[p] = 0;
+    const tail = extend(p).reverse();
+    const head = extend(p);
+    if (tail.length || head.length) paths.push(tail.concat([point(p)], head));
+  }
+  if (!paths.length) throw new Error('No connected dither dots. Try increasing merge distance, darkness, or density.');
+  return paths;
+}
+
+function recoverFaint({ width, height, gray }: Raster, cutoff: number, faint: number): Raster {
+  const ink = new Float32Array(gray.length).fill(255);
+  const queue = new Int32Array(gray.length);
+  let end = 0;
+  for (let i = 0; i < gray.length; i++) if (gray[i] < cutoff) { ink[i] = 0; queue[end++] = i; }
+  for (let start = 0; start < end; start++) {
+    const p = queue[start], x = p % width, y = Math.floor(p / width);
+    for (let row = Math.max(0, y - 1); row <= Math.min(height - 1, y + 1); row++) {
+      for (let col = Math.max(0, x - 1); col <= Math.min(width - 1, x + 1); col++) {
+        const i = row * width + col;
+        if (ink[i] && gray[i] < faint) { ink[i] = 0; queue[end++] = i; }
+      }
+    }
+  }
+  return { width, height, gray: ink };
+}
+
+function centerlines({ width, height, gray }: Raster, cutoff: number, cleanup: number): Paths {
+  const stride = width + 2;
+  const mask = new Uint8Array(stride * (height + 2));
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    mask[(y + 1) * stride + x + 1] = Number(gray[y * width + x] < cutoff);
+  }
+  const offsets = [-stride, 1 - stride, 1, 1 + stride, stride, stride - 1, -1, -stride - 1];
+  // Zhang–Suen thinning: alternate removal masks, applying each pass simultaneously.
+  let changed: boolean;
+  do {
+    changed = false;
+    for (let pass = 0; pass < 2; pass++) {
+      const remove: number[] = [];
+      for (let p = stride + 1; p < mask.length - stride; p++) {
+        if (!mask[p]) continue;
+        let count = 0, transitions = 0;
+        for (let i = 0; i < 8; i++) {
+          const bit = mask[p + offsets[i]];
+          count += bit;
+          if (!bit && mask[p + offsets[(i + 1) % 8]]) transitions++;
+        }
+        if (count < 2 || count > 6 || transitions !== 1) continue;
+        const n = mask[p - stride], e = mask[p + 1], s = mask[p + stride], w = mask[p - 1];
+        if (pass ? n * e * w || n * s * w : n * e * s || e * s * w) continue;
+        remove.push(p);
+      }
+      for (const p of remove) mask[p] = 0;
+      changed ||= remove.length > 0;
+    }
+  } while (changed);
+
+  const graph = new Map<number, Set<number>>();
+  for (let p = stride + 1; p < mask.length - stride; p++) {
+    if (!mask[p]) continue;
+    graph.set(p, new Set(offsets.flatMap((offset, i) => {
+      if (!mask[p + offset]) return [];
+      // A diagonal beside an orthogonal connection would add a spurious triangle.
+      if (i % 2 && (mask[p + offsets[i - 1]] || mask[p + offsets[(i + 1) % 8]])) return [];
+      return [p + offset];
+    })));
+  }
+  const mm = 70 / Math.max(width, height);
+  const point = (p: number): Point => [(p % stride - .5 - width / 2) * mm, (height / 2 - Math.floor(p / stride) + .5) * mm];
+  const paths: Point[][] = [];
+  const junctions = new Set([...graph].filter(([, edges]) => edges.size !== 2).map(([p]) => p));
+  const tips = new Set([...junctions].filter(p => graph.get(p)!.size === 1));
+  const maxGap = cleanup / 20;
+  const ends = new Map<number, Point>();
+  function walk(start: number, next: number) {
+    const path = [point(start)];
+    let p = start;
+    while (true) {
+      graph.get(p)!.delete(next);
+      const edges = graph.get(next)!;
+      edges.delete(p);
+      path.push(point(next));
+      p = next;
+      const onward = edges.values().next().value;
+      if (junctions.has(p) || onward === undefined) break;
+      next = onward;
+    }
+    if (cleanup && path.length - 1 <= maxGap && (tips.has(start) !== tips.has(p))) return;
+    if (tips.has(start)) ends.set(start, path[Math.min(3, path.length - 1)]);
+    if (tips.has(p)) ends.set(p, path[Math.max(0, path.length - 4)]);
+    paths.push(simplify(path, Math.min(.12, mm / 2)));
+  }
+  for (const p of junctions) for (const next of graph.get(p)!) walk(p, next);
+  for (const [p, edges] of graph) for (const next of edges) walk(p, next);
+  if (maxGap > 0) for (const [p, inner] of ends) {
+    const tip = point(p);
+    let best: number | undefined, nearest = maxGap * mm;
+    for (let dy = -Math.floor(maxGap); dy <= maxGap; dy++) for (let dx = -Math.floor(maxGap); dx <= maxGap; dx++) {
+      if ((!dx && !dy) || p % stride + dx < 1 || p % stride + dx > width) continue;
+      const q = p + dy * stride + dx, other = ends.get(q);
+      if (!other) continue;
+      const target = point(q);
+      const vx = target[0] - tip[0], vy = target[1] - tip[1], distance = Math.hypot(vx, vy);
+      if (distance > nearest) continue;
+      const toward = (a: Point, b: Point, sign: number) => {
+        const x = a[0] - b[0], y = a[1] - b[1];
+        return sign * (x * vx + y * vy) >= .9 * Math.hypot(x, y) * distance;
+      };
+      if (toward(tip, inner, 1) && toward(target, other, -1)) { best = q; nearest = distance; }
+    }
+    if (best !== undefined) {
+      paths.push([tip, point(best)]);
+      ends.delete(p);
+      ends.delete(best);
+    }
+  }
+  return paths;
+}
+
+export function traceBitmap(raster: Raster, cutoff: number, mode: TraceMode = 'outline', options: TraceOptions = {}): Paths {
+  if (mode === 'dithered') return ditheredPaths(raster, options);
+  if (options.faint && options.faint > cutoff) {
+    raster = recoverFaint(raster, cutoff, options.faint);
+    cutoff = 128;
+  }
+  if (mode === 'centerline') {
+    const paths = centerlines(raster, cutoff, Math.max(0, Math.min(100, options.cleanup ?? 0)));
+    if (!paths.length) throw new Error('No centerline strokes found. Try raising the trace threshold.');
+    return paths;
+  }
   const paths = rasterPaths(raster, 'Line art', cutoff).map(path => simplify(path, .12)).filter(path => path.length >= 4);
   if (!paths.length) throw new Error('No outlines found. Try raising the trace threshold.');
   if (paths.reduce((sum, path) => sum + path.length, 0) > 100_000) throw new Error('Too many outline points. Try an image with less detail.');

@@ -6,6 +6,57 @@ import { fillClosedLoops, pathsToSvg, traceBitmap } from './trace.ts';
 
 const solid = (width, height, gray) => ({ width, height, gray: new Float32Array(width * height).fill(gray) });
 
+test('dither trace links dot centers only within the merge distance', () => {
+  const image = solid(7, 1, 255);
+  for (const x of [0, 2, 4]) image.gray[x] = 0;
+  assert.throws(() => traceBitmap(image, 150, 'dithered', { mergeDistance: 1 }), /No connected/);
+  const paths = traceBitmap(image, 150, 'dithered', { mergeDistance: 2 });
+  assert.equal(paths.length, 1);
+  assert.equal(paths[0].length, 3);
+  assert.ok(paths[0].every((point, i, path) => !i || Math.abs(Math.abs(point[0] - path[i - 1][0]) - 20) < 1e-9));
+  const black = solid(4, 4, 0);
+  const count = density => traceBitmap(black, 150, 'dithered', { density }).flat().length;
+  assert.equal(count(100), 16);
+  assert.equal(count(200), 64);
+});
+
+test('faint recovery follows connected ink but ignores isolated pale marks', () => {
+  const image = solid(24, 12, 255);
+  image.gray.fill(0, 5 * 24 + 2, 5 * 24 + 8);
+  image.gray.fill(185, 5 * 24 + 8, 5 * 24 + 16);
+  image.gray.fill(185, 9 * 24 + 2, 9 * 24 + 10);
+  const [base] = traceBitmap(image, 120, 'centerline');
+  const extended = traceBitmap(image, 120, 'centerline', { faint: 200 });
+  assert.equal(extended.length, 1);
+  assert.ok(extended[0].at(-1)[0] > base.at(-1)[0]);
+});
+
+test('centerline cleanup bridges a short aligned gap', () => {
+  const image = solid(24, 12, 255);
+  image.gray.fill(0, 5 * 24 + 2, 5 * 24 + 8);
+  image.gray.fill(0, 5 * 24 + 10, 5 * 24 + 18);
+  const baseline = traceBitmap(image, 150, 'centerline');
+  assert.equal(baseline.length, 2);
+  const cleaned = traceBitmap(image, 150, 'centerline', { cleanup: 100 });
+  assert.deepEqual(cleaned[2], [baseline[0].at(-1), baseline[1][0]]);
+});
+
+test('centerline traces a thick bar once and preserves a ring as a closed path', () => {
+  const bar = solid(32, 24, 255);
+  for (let y = 9; y < 14; y++) for (let x = 3; x < 29; x++) bar.gray[y * 32 + x] = 0;
+  const paths = traceBitmap(bar, 150, 'centerline');
+  assert.equal(paths.length, 1);
+  assert.equal(paths[0].length, 2);
+  assert.equal(paths[0][0][1], paths[0][1][1]);
+  const ring = solid(24, 24, 255);
+  for (let y = 3; y < 21; y++) for (let x = 3; x < 21; x++) {
+    if (x < 7 || x >= 17 || y < 7 || y >= 17) ring.gray[y * 24 + x] = 0;
+  }
+  const loops = traceBitmap(ring, 150, 'centerline');
+  assert.equal(loops.length, 1);
+  assert.deepEqual(loops[0][0], loops[0].at(-1));
+});
+
 test('bitmap trace simplifies and exports closed outer and inner outlines', () => {
   const image = solid(32, 32, 255);
   for (let y = 2; y < 30; y++) for (let x = 2; x < 30; x++) {

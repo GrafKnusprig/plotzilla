@@ -2,8 +2,34 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bounds, clipPaths, dragRotation, drawShape, nextIncrement, preparePlot, reachableArea, resizeCrop, transform } from './plot.ts';
 
+import { smoothPaths } from './smooth.ts';
+
 const settings = { width: 10, height: 10, x: 1, y: 2, offsetX: 0.5, offsetY: -1, up: 4, down: 1, drawFeed: 600, travelFeed: 1200, zFeed: 300 };
 const source = [[[0, 0], [1.12345, 2]], [[3, 3], [4, 4]]];
+
+test('travel optimization reorders and reverses strokes without changing their geometry', () => {
+  const bed = { ...settings, width: 100, x: 0, y: 0, offsetX: 0, offsetY: 0 };
+  const first = [[0, 0], [1, 0]], far = [[90, 0], [91, 0]], near = [[5, 0], [2, 0]];
+  const paths = [first, far, near];
+  const run = (optimize, start) => preparePlot(paths, bed, start, false, undefined, false, false, 100, 100, true, 'Marlin', false, false, optimize);
+  assert.deepEqual(run(false).paths, paths);
+  assert.deepEqual(run(true).paths, [first, [[2, 0], [5, 0]], far]);
+  assert.ok(run(true).seconds < run(false).seconds);
+  assert.match(run(true).gcode, /G0 X2 Y0 F1200\nG1 Z1 F300\nG1 X5 Y0 F600/);
+  assert.deepEqual(run(true, [92, 0]).paths[0], [[91, 0], [90, 0]]);
+});
+
+test('SVG smoothing reduces jitter without rounding persistent sharp corners', () => {
+  const noisy = [[0, 0], [1, .2], [2, -.2], [3, .2], [4, -.2], [5, 0]];
+  const square = [[0, 0], [0, 5], [5, 5], [5, 0], [0, 0]];
+  const original = [noisy, square];
+  assert.equal(smoothPaths(original, 0), original);
+  const [clean, corners] = smoothPaths(original, 100);
+  assert.deepEqual(clean[0], noisy[0]);
+  assert.deepEqual(clean.at(-1), noisy.at(-1));
+  assert.ok(Math.max(...clean.map(([, y]) => Math.abs(y))) < .12);
+  assert.deepEqual(corners, square);
+});
 
 test('lift while traveling combines only the lift between strokes', () => {
   const { gcode } = preparePlot(source, settings, undefined, false, { start: '', end: '' }, false, false, 100, 100, true, 'Marlin', true);

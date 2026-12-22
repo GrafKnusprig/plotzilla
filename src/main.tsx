@@ -6,7 +6,8 @@ import { defaultPenWidth, effectLimits, effectOptions, effects, hatchLayers, imp
 import { alignments, defaultFontSize, fitTextBox, textPaths, unsupportedText, wrapText, type Alignment } from './text.ts';
 import { generateHandwriting, handwritingPaths, handwritingStyles, HandwritingUnavailable, installHandwriting } from './handwriting.ts';
 import { importSvg } from './svg.ts';
-import { pathsToSvg, traceBitmap } from './trace.ts';
+import { pathsToSvg, traceModes, type TraceMode, type TraceOptions } from './trace.ts';
+import { smoothPaths } from './smooth.ts';
 import { sameFill, useFill } from './useFill.ts';
 import { startPlotJob, type PlotJob, type PlotResult } from './plotJob.ts';
 import './style.css';
@@ -17,7 +18,7 @@ const initial: Settings = {
   up: NaN, down: NaN, drawFeed: 600, travelFeed: 1800, zFeed: 300,
 };
 
-type Artwork = { id: string; name: string; paths: Paths; text?: string; alignment?: Alignment; wrap?: boolean; textWidth?: number; textHeight?: number; handwritingStyle?: number; handwriting?: Paths[]; handwritingText?: string; raster?: Raster; thresholdRaster?: Raster; rasterFile?: File; importedSvg?: boolean; traceRaster?: Raster; traced?: boolean; traceCutoff?: number; traceFill?: boolean; crop?: CropRect; effect?: Effect; cutoff?: number; options?: EffectOptions; x: number; y: number; scale: number; angle: number };
+type Artwork = { id: string; name: string; paths: Paths; text?: string; alignment?: Alignment; wrap?: boolean; textWidth?: number; textHeight?: number; handwritingStyle?: number; handwriting?: Paths[]; handwritingText?: string; raster?: Raster; thresholdRaster?: Raster; nativeRaster?: Raster; traceOptions?: TraceOptions; smoothing?: number; rasterFile?: File; importedSvg?: boolean; traceRaster?: Raster; traced?: boolean; traceCutoff?: number; traceMode?: TraceMode; traceFill?: boolean; crop?: CropRect; effect?: Effect; cutoff?: number; options?: EffectOptions; x: number; y: number; scale: number; angle: number };
 const isSvgArtwork = (item: Artwork) => !!(item.importedSvg || item.traced);
 // Threshold paths depend on the machine width and the current artwork scale.
 const bitmapPaths = (raster: Raster, effect: Effect, cutoff?: number, options?: EffectOptions): Paths =>
@@ -50,7 +51,7 @@ function downloadFile(contents: string, type: string, name: string) {
 function loadSetup() {
   const defaults = {
     preset: 'Custom' as Preset, flavor: 'Marlin' as GcodeFlavor, settings: { ...initial }, lineThickness: defaultPenWidth,
-    anchor: 'First stroke' as Anchor, picked: undefined as Point | undefined, pause: false, dynamicPen: false, liftWhileTraveling: false, lowerWhileTraveling: false, endpointDwells: false, dwellMin: 100, dwellMax: 100,
+    anchor: 'First stroke' as Anchor, picked: undefined as Point | undefined, pause: false, dynamicPen: false, liftWhileTraveling: false, lowerWhileTraveling: false, optimizeTravel: false, endpointDwells: false, dwellMin: 100, dwellMax: 100,
     snippets: { start: gcodeFlavors.Marlin.start as string, end: '' }, effect: 'Threshold' as Effect, cutoff: 150, options: effectOptions(),
   };
   try {
@@ -69,6 +70,7 @@ function loadSetup() {
     defaults.dynamicPen = saved.dynamicPen === true;
     defaults.liftWhileTraveling = saved.liftWhileTraveling === true;
     defaults.lowerWhileTraveling = saved.lowerWhileTraveling === true;
+    defaults.optimizeTravel = saved.optimizeTravel === true;
     defaults.endpointDwells = saved.endpointDwells === true;
     for (const key of ['dwellMin', 'dwellMax'] as const) {
       const value = saved[key] ?? saved.dwellMs;
@@ -127,6 +129,7 @@ function App() {
   const [dynamicPen, setDynamicPen] = useState(saved.dynamicPen);
   const [liftWhileTraveling, setLiftWhileTraveling] = useState(saved.liftWhileTraveling);
   const [lowerWhileTraveling, setLowerWhileTraveling] = useState(saved.lowerWhileTraveling);
+  const [optimizeTravel, setOptimizeTravel] = useState(saved.optimizeTravel);
   const [endpointDwells, setEndpointDwells] = useState(saved.endpointDwells);
   const [dwellMin, setDwellMin] = useState(saved.dwellMin);
   const [dwellMax, setDwellMax] = useState(saved.dwellMax);
@@ -134,12 +137,14 @@ function App() {
   const [{ effect, cutoff, options }, setEffectDefaults] = useState({ effect: saved.effect, cutoff: saved.cutoff, options: saved.options });
   useEffect(() => {
     try {
-      localStorage.setItem(storageKey, JSON.stringify({ preset, flavor, settings, lineThickness, anchor, picked, pause, dynamicPen, endpointDwells, dwellMin, dwellMax, snippets, effect, cutoff, options, liftWhileTraveling, lowerWhileTraveling }));
+      localStorage.setItem(storageKey, JSON.stringify({ preset, flavor, settings, lineThickness, anchor, picked, pause, dynamicPen, endpointDwells, dwellMin, dwellMax, snippets, effect, cutoff, options, liftWhileTraveling, lowerWhileTraveling, optimizeTravel }));
     } catch { /* The workspace still works without local storage. */ }
-  }, [preset, flavor, settings, lineThickness, anchor, picked, pause, dynamicPen, endpointDwells, dwellMin, dwellMax, snippets, effect, cutoff, options, liftWhileTraveling, lowerWhileTraveling]);
+  }, [preset, flavor, settings, lineThickness, anchor, picked, pause, dynamicPen, endpointDwells, dwellMin, dwellMax, snippets, effect, cutoff, options, liftWhileTraveling, lowerWhileTraveling, optimizeTravel]);
   const [importing, setImporting] = useState(false);
+  const [dropDepth, setDropDepth] = useState(0);
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const [tracing, setTracing] = useState<string>();
+  const queuedTraces = useRef(new Set<string>());
   const [traceError, setTraceError] = useState<{ id: string; message: string }>();
   const [converting, setConverting] = useState<string>();
   const [installingHandwriting, setInstallingHandwriting] = useState(false);
@@ -181,16 +186,16 @@ function App() {
     element.addEventListener('wheel', onWheel, { passive: false });
     return () => element.removeEventListener('wheel', onWheel);
   }, [previewValid]);
-  const fillJobs = useMemo(() => art.filter(item => isSvgArtwork(item) && item.traceFill && item.paths.length).map(item => ({
-    id: item.id, paths: item.paths, scale: item.scale, width: lineThickness,
+  const fillJobs = useMemo(() => art.filter(item => isSvgArtwork(item) && (item.importedSvg || (item.traceMode ?? 'outline') === 'outline') && item.traceFill && item.paths.length).map(item => ({
+    id: item.id, paths: smoothPaths(item.paths, item.smoothing ?? 0), scale: item.scale, width: lineThickness,
   })), [art, lineThickness]);
   const fills = useFill(fillJobs);
   const drawings = useMemo(() => art.map(item => {
-    let paths = item.paths;
+    let paths = isSvgArtwork(item) ? smoothPaths(item.paths, item.smoothing ?? 0) : item.paths;
     let rasterError: string | undefined;
     if (item.raster && !item.traced && item.effect === 'Threshold') {
       try {
-        paths = rasterPaths(item.thresholdRaster ?? item.raster, item.effect, item.cutoff, item.options, { lineThickness, scale: item.scale });
+        paths = rasterPaths(item.nativeRaster ?? item.thresholdRaster ?? item.raster, item.effect, item.cutoff, item.options, { lineThickness, scale: item.scale });
       } catch (error) {
         rasterError = error instanceof Error ? error.message : 'Could not generate threshold lines.';
       }
@@ -247,13 +252,14 @@ function App() {
   const start = allPaths.length && previewValid ? startPoint(anchor, box, allPaths[0][0], picked) : undefined;
   const fillPending = drawings.some(drawing => drawing.fillPending);
   const request = useMemo((): { job?: PlotJob; error?: string } => {
+    if (traceError && drawings.some(({ item }) => item.id === traceError.id && item.traced)) return { error: traceError.message };
     const invalid = drawings.find(drawing => drawing.rasterError || drawing.fillError);
     if (invalid) return { error: invalid.rasterError ?? invalid.fillError };
-    if (fillPending || !allPaths.length) return {};
+    if (tracing || queuedTraces.current.size || fillPending || !allPaths.length) return {};
     if (drawings.some(drawing => drawing.overflow)) return { error: 'Text extends outside its box. Enlarge the box or reduce the font size.' };
     if (anchor === 'Pick on preview' && !start) return { error: 'Pick a start point or enter its coordinates.' };
-    return { job: [allPaths, { ...settings, width, height }, anchor === 'First stroke' && !pause ? undefined : start, pause, snippets, dynamicPen, endpointDwells, dwellMin, dwellMax, false, flavor, liftWhileTraveling, lowerWhileTraveling] };
-  }, [drawings, fillPending, allPaths, settings, width, height, anchor, start?.[0], start?.[1], pause, snippets, dynamicPen, endpointDwells, dwellMin, dwellMax, flavor, liftWhileTraveling, lowerWhileTraveling]);
+    return { job: [allPaths, { ...settings, width, height }, anchor === 'First stroke' && !pause ? undefined : start, pause, snippets, dynamicPen, endpointDwells, dwellMin, dwellMax, false, flavor, liftWhileTraveling, lowerWhileTraveling, optimizeTravel] };
+  }, [drawings, tracing, traceError, fillPending, allPaths, settings, width, height, anchor, start?.[0], start?.[1], pause, snippets, dynamicPen, endpointDwells, dwellMin, dwellMax, flavor, liftWhileTraveling, lowerWhileTraveling, optimizeTravel]);
   const [estimate, setEstimate] = useState<{ job: PlotJob; result: PlotResult }>();
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string>();
@@ -304,6 +310,7 @@ function App() {
   }
 
   async function loadImages(files: File[]) {
+    if (importing || !files.length) return;
     setImporting(true);
     const loaded: Artwork[] = [], errors: string[] = [];
     for (const file of files) {
@@ -331,14 +338,26 @@ function App() {
     setImporting(false);
   }
 
-  async function convertBitmap(item: Artwork) {
+  async function traceArtwork(item: Artwork, nativeRaster = item.nativeRaster) {
     if (!item.rasterFile || tracing) return;
     setTracing(item.id);
     setTraceError(undefined);
     try {
-      const traceRaster = item.traceRaster ?? await importRaster(item.rasterFile, 360);
-      const paths = traceBitmap(traceRaster, item.traceCutoff ?? 150);
-      setArt(previous => previous.map(current => current.id === item.id ? { ...current, paths, traced: true, traceRaster } : current));
+      const traceRaster = nativeRaster ?? (item.nativeRaster ? undefined : item.traceRaster) ?? await importRaster(item.rasterFile, 360);
+      const worker = new Worker(new URL('./trace.worker.ts', import.meta.url), { type: 'module' });
+      let paths: Paths;
+      try {
+        paths = await new Promise<Paths>((resolve, reject) => {
+          worker.onmessage = ({ data }: MessageEvent<{ paths: Paths } | { error: string }>) => {
+            if ('error' in data) reject(new Error(data.error));
+            else resolve(data.paths);
+          };
+          worker.onerror = () => reject(new Error('The trace worker stopped before finishing.'));
+          worker.postMessage([traceRaster, item.traceCutoff ?? 150, item.traceMode, item.traceOptions]);
+        });
+      } finally { worker.terminate(); }
+      setArt(previous => previous.map(current => current.id === item.id ? { ...current, paths, traced: true, traceRaster, nativeRaster } : current));
+            return true;
     } catch (error) {
       setTraceError({ id: item.id, message: error instanceof Error ? error.message : 'Could not trace this image.' });
     } finally {
@@ -346,18 +365,38 @@ function App() {
     }
   }
 
-  function changeTraceThreshold(item: Artwork, traceCutoff: number) {
-    if (!item.traced || !item.traceRaster) {
-      updateSelected({ traceCutoff });
-      return;
+  function changeTrace(item: Artwork, change: Partial<Artwork>) {
+    queuedTraces.current.add(item.id);
+    setArt(previous => previous.map(current => current.id === item.id ? { ...current, ...change } : current));
+  }
+
+  useEffect(() => {
+    if (tracing || !queuedTraces.current.size) return;
+    for (const id of queuedTraces.current) {
+      queuedTraces.current.delete(id);
+      const item = art.find(candidate => candidate.id === id && candidate.traced);
+      if (item) {
+        void traceArtwork(item);
+        break;
+      }
     }
+  }, [art, tracing]);
+
+  async function changeRasterResolution(item: Artwork, enabled: boolean) {
+    if (!item.rasterFile || !item.raster || tracing) return;
     try {
-      updateSelected({ traceCutoff, paths: traceBitmap(item.traceRaster, traceCutoff) });
       setTraceError(undefined);
+      setTracing(item.id);
+      const nativeRaster = enabled ? await importRaster(item.rasterFile, 0) : undefined;
+      if (item.traced) {
+        await traceArtwork({ ...item, nativeRaster, traceRaster: undefined });
+      } else {
+        const paths = bitmapPaths(nativeRaster ?? item.raster, item.effect ?? 'Threshold', item.cutoff, item.options);
+        setArt(previous => previous.map(current => current.id === item.id ? { ...current, nativeRaster, traceRaster: undefined, paths } : current));
+      }
     } catch (error) {
-      updateSelected({ traceCutoff, paths: [] });
-      setTraceError({ id: item.id, message: error instanceof Error ? error.message : 'Could not trace this image.' });
-    }
+      setTraceError({ id: item.id, message: error instanceof Error ? error.message : 'Could not change image resolution.' });
+    } finally { setTracing(undefined); }
   }
 
   function pointer(event: PointerEvent): Point | undefined {
@@ -604,7 +643,7 @@ function App() {
   function applyEffect(effect: Effect, cutoff: number, options = active?.options ?? effectOptions()) {
     if (!active?.raster) return;
     setEffectDefaults({ effect, cutoff, options });
-    updateSelected({ effect, cutoff, options, paths: bitmapPaths(active.raster, effect, cutoff, options) });
+    updateSelected({ effect, cutoff, options, paths: bitmapPaths(active.nativeRaster ?? active.raster, effect, cutoff, options) });
   }
 
   function updateOption(key: keyof EffectOptions, value: number) {
@@ -635,16 +674,62 @@ function App() {
       }} /></label>;
   }
 
-  function download() {
+  async function downloadSvg(paths: Paths, name: string) {
+    try {
+      setExportError(undefined);
+      const browser = window as Window & {
+        showSaveFilePicker?: (options: { suggestedName: string; types: { description: string; accept: Record<string, string[]> }[] }) => Promise<FileSystemFileHandle>;
+      };
+      const handle = await browser.showSaveFilePicker?.({ suggestedName: name, types: [{ description: 'SVG image', accept: { 'image/svg+xml': ['.svg'] } }] });
+      const contents = pathsToSvg(paths, lineThickness);
+      if (handle) {
+        const file = await handle.createWritable();
+        await file.write(contents);
+        await file.close();
+      } else downloadFile(contents, 'image/svg+xml', name);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) setExportError(error instanceof Error ? error.message : 'Could not save the SVG.');
+    }
+  }
+
+  async function download() {
     if (!request.job || seconds === undefined || exporting) return;
     const job = [...request.job] as PlotJob;
     job[9] = true;
+    const name = 'plotzilla.gcode';
+    const browser = window as Window & {
+      showSaveFilePicker?: (options: { suggestedName: string; types: { description: string; accept: Record<string, string[]> }[] }) => Promise<FileSystemFileHandle>;
+    };
     setExporting(true);
     setExportError(undefined);
-    cancelExport.current = startPlotJob(job, result => {
+    let handle: FileSystemFileHandle | undefined;
+    try {
+      handle = await browser.showSaveFilePicker?.({
+        suggestedName: name,
+        types: [{ description: 'G-code', accept: { 'text/plain': ['.gcode'] } }],
+      });
+    } catch (error) {
       setExporting(false);
-      if ('error' in result) setExportError(result.error);
-      else downloadFile(result.gcode, 'text/plain', 'plotzilla.gcode');
+      if (!(error instanceof DOMException && error.name === 'AbortError')) {
+        setExportError(error instanceof Error ? error.message : 'Could not open the save dialog.');
+      }
+      return;
+    }
+    cancelExport.current = startPlotJob(job, async result => {
+      try {
+        if ('error' in result) throw new Error(result.error);
+        if (handle) {
+          const file = await handle.createWritable();
+          await file.write(result.gcode);
+          await file.close();
+        } else {
+          downloadFile(result.gcode, 'text/plain', name);
+        }
+      } catch (error) {
+        setExportError(error instanceof Error ? error.message : 'Could not save the G-code file.');
+      } finally {
+        setExporting(false);
+      }
     });
   }
 
@@ -679,7 +764,20 @@ function App() {
           </button>)}
         </div>
         {picking && <p className="hint">Click a point on the machine bed.</p>}
-        <div className="stage offsets">
+        <div className="stage offsets" onDragEnter={event => {
+          if (event.dataTransfer.types.includes('Files')) setDropDepth(depth => depth + 1);
+        }} onDragLeave={event => {
+          if (event.dataTransfer.types.includes('Files')) setDropDepth(depth => Math.max(0, depth - 1));
+        }} onDragOver={event => {
+          if (!event.dataTransfer.types.includes('Files')) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = importing ? 'none' : 'copy';
+        }} onDrop={event => {
+          if (!event.dataTransfer.types.includes('Files')) return;
+          event.preventDefault();
+          setDropDepth(0);
+          void loadImages(Array.from(event.dataTransfer.files));
+        }}>
           {previewValid ? <svg ref={svg} className={panning ? 'panning' : picking || tool ? 'picking' : rotating ? 'rotating' : undefined} viewBox={`${view.x * width} ${view.y * height} ${width / view.zoom} ${height / view.zoom}`} role="img" aria-label="Plotter bed, artwork, combined plot area and start point" onPointerDown={begin} onPointerMove={move} onPointerUp={endDrag} onPointerCancel={event => clearDrag(event.pointerId)} onLostPointerCapture={event => clearDrag(event.pointerId)}>
             <defs><pattern id="unreachable-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
               <rect width="5" height="5" fill="var(--unreachable)" /><path d="M 0 0 V 5" stroke="var(--hatch)" strokeWidth="1" />
@@ -706,6 +804,7 @@ function App() {
               {start && <path className="start-point" d="M-1 -1 L1 1 M-1 1 L1 -1" transform={`translate(${start[0]} ${-start[1]}) scale(${Math.min(width, height) * .009 / view.zoom})`} vectorEffect="non-scaling-stroke" />}
             </g>
           </svg> : <p role="status">Enter valid bed dimensions and pen offsets.</p>}
+          {dropDepth > 0 && !importing && <div className="drop-overlay">Drop file here</div>}
         </div>
         <footer><span>Origin: lower left</span><span>{Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0 ? `${width} × ${height} mm` : 'Invalid bed size'}</span><span title="Uses commanded speeds and assumed acceleration (XY: 500 mm/s², Z: 100 mm/s²), with slowdown at corners. Actual firmware settings may differ. Excludes initial travel, homing, custom G-code and manual pauses.">{fillPending ? 'Calculating fill…' : seconds !== undefined ? `Estimated plot time: ${formatDuration(seconds)} · ${allPaths.length.toLocaleString()} strokes` : request.job && !plotError ? 'Estimating plot time…' : 'Estimated plot time: —'}</span></footer>
       </section>
@@ -795,18 +894,42 @@ function App() {
             {handwritingError.offerInstall && <button type="button" className="secondary" disabled={!!converting} onClick={() => void convertText(active, true)}>Install handwriting</button>}
           </>}
         </>}
+        {active?.rasterFile && <>
+          <h3>Resolution</h3>
+          <label className="check" title="Use original image pixels for raster effects and SVG tracing, up to 2 million pixels."><input type="checkbox" checked={!!active.nativeRaster} disabled={!!tracing} onChange={event => void changeRasterResolution(active, event.target.checked)} /> Use native image resolution</label>
+        </>}
         {active?.rasterFile && <section aria-labelledby="trace-title">
           <h3 id="trace-title">Trace bitmap</h3>
-          {active.traced && <label>Brightness threshold: {active.traceCutoff ?? 150}<input type="range" min={1} max={254} value={active.traceCutoff ?? 150} onChange={event => changeTraceThreshold(active, event.currentTarget.valueAsNumber)} /></label>}
+          {active.traced && <label>Trace mode<select value={active.traceMode ?? 'outline'} onChange={event => changeTrace(active, { traceMode: event.target.value as TraceMode })}>
+            {traceModes.map(mode => <option key={mode} value={mode}>{mode[0].toUpperCase() + mode.slice(1)}</option>)}
+          </select></label>}
+          {active.traced && active.traceMode === 'dithered' && <div className="fields offsets">{([
+            ['darkness', 'Darkness', 150, 1, 254, 1], ['density', 'Density (%)', 100, 10, 500, 1], ['mergeDistance', 'Merge distance (grid cells)', 2, 1, 8, .25],
+          ] as const).map(([key, label, fallback, min, max, step]) => <label key={key}>{label}: {active.traceOptions?.[key] ?? fallback}<input type="range" min={min} max={max} step={step} value={active.traceOptions?.[key] ?? fallback} onChange={event => changeTrace(active, { traceOptions: { ...active.traceOptions, [key]: event.currentTarget.valueAsNumber } })} /></label>)}</div>}
+          {active.traced && active.traceMode !== 'dithered' && <label>Brightness threshold: {active.traceCutoff ?? 150}<input type="range" min={1} max={254} value={active.traceCutoff ?? 150} onChange={event => changeTrace(active, { traceCutoff: event.currentTarget.valueAsNumber })} /></label>}
 
+          {active.traced && active.traceMode !== 'dithered' && <>
+            <label className="check"><input type="checkbox" checked={active.traceOptions?.faint !== undefined} disabled={!!tracing} onChange={event => changeTrace(active, { traceOptions: { ...active.traceOptions, faint: event.target.checked ? Math.min(255, (active.traceCutoff ?? 150) + 35) : undefined } })} /> Recover faint lines</label>
+            {active.traceOptions?.faint !== undefined && <label>Faint-line threshold: {active.traceOptions.faint}<input type="range" min={2} max={255} value={active.traceOptions.faint} onChange={event => changeTrace(active, { traceOptions: { ...active.traceOptions, faint: event.currentTarget.valueAsNumber } })} /></label>}
+            {active.traceMode === 'centerline' && <>
+              <label className="check"><input type="checkbox" checked={active.traceOptions?.cleanup !== undefined} disabled={!!tracing} onChange={event => changeTrace(active, { traceOptions: { ...active.traceOptions, cleanup: event.target.checked ? 40 : undefined } })} /> Clean up centerlines</label>
+              {active.traceOptions?.cleanup !== undefined && <label>Cleanup intensity: {active.traceOptions.cleanup}<input type="range" min={1} max={100} value={active.traceOptions.cleanup} onChange={event => changeTrace(active, { traceOptions: { ...active.traceOptions, cleanup: event.currentTarget.valueAsNumber } })} /></label>}
+            </>}
+          </>}
+          {active.traced && (active.traceMode ?? 'outline') === 'outline' && <>
+            <label className="check"><input type="checkbox" checked={!!active.traceFill} onChange={event => updateSelected({ traceFill: event.target.checked })} /> Fill closed outlines</label>
+            {activeDrawing?.fillError && <p className="hint" role="status">{activeDrawing.fillError}</p>}
+          </>}
+          {active.traced && tracing === active.id && <p className="hint" role="status">Tracing…</p>}
+          {active.traced && <h3>File</h3>}
           <div className="tools offsets">
-            {!active.traced && <button type="button" className="secondary" disabled={!!tracing} onClick={() => void convertBitmap(active)}>{tracing === active.id ? 'Tracing…' : 'Convert to SVG'}</button>}
+            {!active.traced && <button type="button" className="secondary" disabled={!!tracing} onClick={() => void traceArtwork(active)}>{tracing === active.id ? 'Tracing…' : 'Convert to SVG'}</button>}
             {active.traced && <>
-              <button type="button" className="secondary" disabled={!activeDrawing?.source.length || !!activeDrawing?.fillError || !!activeDrawing?.fillPending} onClick={() => {
-                if (activeDrawing) downloadFile(pathsToSvg(activeDrawing.source, lineThickness), 'image/svg+xml', `${active.name.replace(/\.[^.]+$/, '')}-trace.svg`);
+              <button type="button" className="secondary" disabled={!!tracing || traceError?.id === active.id || !activeDrawing?.source.length || !!activeDrawing?.fillError || !!activeDrawing?.fillPending} onClick={() => {
+                if (activeDrawing) void downloadSvg(activeDrawing.source, `${active.name.replace(/\.[^.]+$/, '')}-trace.svg`);
               }}>Download SVG</button>
               <button type="button" className="secondary" disabled={tracing === active.id} onClick={() => {
-                if (active.raster) updateSelected({ traced: false, paths: bitmapPaths(active.raster, active.effect ?? 'Threshold', active.cutoff, active.options) });
+                if (active.raster) updateSelected({ traced: false, paths: bitmapPaths(active.nativeRaster ?? active.raster, active.effect ?? 'Threshold', active.cutoff, active.options) });
                 setTraceError(undefined);
               }}>Restore bitmap</button>
             </>}
@@ -814,11 +937,14 @@ function App() {
 
           {traceError?.id === active.id && <p className="hint" role="status">{traceError.message}</p>}
         </section>}
-        {active && isSvgArtwork(active) && <>
+        {active?.importedSvg && <>
           <label className="check"><input type="checkbox" checked={!!active.traceFill} onChange={event => updateSelected({ traceFill: event.target.checked })} /> Fill closed outlines</label>
-          {active.traceFill && <p className="hint">Fill strokes are spaced one line thickness apart.</p>}
           {activeDrawing?.fillError && <p className="hint" role="status">{activeDrawing.fillError}</p>}
         </>}
+        {active && isSvgArtwork(active) && <section aria-labelledby="smoothing-title">
+          <h3 id="smoothing-title">Path smoothing</h3>
+          <label>Intensity: {active.smoothing ?? 0}%<input type="range" min={0} max={100} value={active.smoothing ?? 0} onChange={event => updateSelected({ smoothing: event.currentTarget.valueAsNumber })} /></label>
+        </section>}
         {active?.raster && !active.traced && <section aria-labelledby="effects-title">
           <h3 id="effects-title">Image effects</h3>
           <label>Effect<select value={active.effect} onChange={event => applyEffect(event.target.value as Effect, active.cutoff ?? 150)}>
@@ -906,6 +1032,8 @@ function App() {
         {pause && <p className="hint">Uses <code>{gcodeFlavors[flavor].pause}</code>. {flavor === 'Klipper' ? 'Requires [pause_resume] in Klipper.' : flavor === 'RepRapFirmware' ? 'Use with a file-based job.' : 'Verify that your controller and sender support pause and resume.'}</p>}
         </section>
         <section hidden={panel !== 'G-code'}>
+        <h3>Generation</h3>
+        <label className="check" title="May reorder and reverse strokes to reduce pen-up travel."><input type="checkbox" aria-description="May reorder and reverse strokes to reduce pen-up travel." checked={optimizeTravel} onChange={event => setOptimizeTravel(event.target.checked)} /> Optimize travel paths</label>
         <h3>Custom G-code</h3>
         {(['start', 'end'] as const).map(key => <label key={key} className="offsets">Custom {key} G-code<textarea rows={key === 'start' ? 5 : 3} spellCheck={false} value={snippets[key]} onChange={event => {
           setSnippets({ ...snippets, [key]: event.target.value });

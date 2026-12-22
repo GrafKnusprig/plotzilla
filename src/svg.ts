@@ -1,9 +1,9 @@
 import svgpath from 'svgpath';
 import { bounds, type Paths, type Point } from './plot.ts';
 
-const pointLimit = 100_000;
+const svgPointLimit = 500_000;
 
-export function flattenSvgPath(data: string, transform: string, budget = pointLimit): Paths {
+export function flattenSvgPath(data: string, transform: string, budget = svgPointLimit): Paths {
   const parsed = svgpath(data);
   if (parsed.err) throw new Error('Invalid SVG path data.');
   const paths: Point[][] = [];
@@ -81,7 +81,7 @@ export async function importSvg(file: File): Promise<Paths> {
   const root = doc.documentElement;
   if (root.localName !== 'svg' || doc.querySelector('parsererror') || doc.doctype) throw new Error('Expected a valid SVG without a document type declaration.');
   const paths: (readonly Point[])[] = [];
-  let budget = pointLimit;
+  let budget = svgPointLimit;
   // Read only geometric attributes from the detached XML; never mount or render it.
   const pending: { element: Element; parentTransform: string }[] = [{ element: root, parentTransform: '' }];
   while (pending.length) {

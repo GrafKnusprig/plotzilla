@@ -228,7 +228,34 @@ function dynamicStroke(lines: string[] | undefined, path: readonly Point[], feed
   }
 }
 
-export function preparePlot(source: Paths, s: Settings, start?: Point, pause = false, snippets?: { start: string; end: string }, dynamicPen = false, endpointDwells = false, dwellMin = 100, dwellMax = dwellMin, includeGcode = true, flavor: GcodeFlavor = 'Marlin', liftWhileTraveling = false, lowerWhileTraveling = false) {
+function optimizeStrokeOrder<T extends Point[]>(paths: T[], start?: Point): Point[][] {
+  const distance = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const end = (path: Point[]) => path[path.length - 1];
+  const ordered: Point[][] = start ? [] : paths.slice(0, 1);
+  let current = start ?? end(paths[0]);
+  let travel = 0;
+  // shortcut: bounded groups keep dense jobs fast; use a spatial index if global search is needed.
+  for (let offset = ordered.length; offset < paths.length; offset += 256) {
+    const pending = paths.slice(offset, offset + 256);
+    while (pending.length) {
+      let best = 0, nearest = Infinity, reverse = false;
+      for (let i = 0; i < pending.length; i++) {
+        const path = pending[i], forward = distance(current, path[0]), backward = distance(current, end(path));
+        const cost = Math.min(forward, backward);
+        if (cost < nearest) { best = i; nearest = cost; reverse = backward < forward; }
+      }
+      const [path] = pending.splice(best, 1);
+      ordered.push(reverse ? path.slice().reverse() : path);
+      current = reverse ? path[0] : end(path);
+      travel += nearest;
+    }
+  }
+  let baseline = start ? distance(start, paths[0][0]) : 0;
+  for (let i = 1; i < paths.length; i++) baseline += distance(end(paths[i - 1]), paths[i][0]);
+  return travel < baseline ? ordered : paths;
+}
+
+export function preparePlot(source: Paths, s: Settings, start?: Point, pause = false, snippets?: { start: string; end: string }, dynamicPen = false, endpointDwells = false, dwellMin = 100, dwellMax = dwellMin, includeGcode = true, flavor: GcodeFlavor = 'Marlin', liftWhileTraveling = false, lowerWhileTraveling = false, optimizeTravel = false) {
   const dialect = gcodeFlavors[flavor];
   const { start: startCode, end: endCode } = snippets ?? { start: dialect.start, end: '' };
   if (dynamicPen && endpointDwells && (!Number.isInteger(dwellMin) || !Number.isInteger(dwellMax) || dwellMin < 1 || dwellMax > 10000 || dwellMin > dwellMax)) {
@@ -250,7 +277,9 @@ export function preparePlot(source: Paths, s: Settings, start?: Point, pause = f
   if (penPaths.some(path => path.some(point => !withinReach(point)))) {
     throw new Error('The drawing exceeds the reachable plot area. Adjust placement, offsets, or dimensions.');
   }
-  const paths = penPaths.map(path => path.map(point => machinePoint(point, s)));
+  const machinePaths = penPaths.map(path => path.map(point => machinePoint(point, s)));
+  if (start && !withinReach(start)) throw new Error('The start point must be inside the reachable plot area.');
+  const paths = optimizeTravel ? optimizeStrokeOrder(machinePaths, start && machinePoint(start, s)) : machinePaths;
 
   const modes = dialect.setMillimeters ? ['G21', 'G90'] : ['G90'];
   const lines = includeGcode ? ['; Plotzilla', ...modes] : undefined;
@@ -259,7 +288,6 @@ export function preparePlot(source: Paths, s: Settings, start?: Point, pause = f
   let seconds = 0, previous: Point | undefined;
   lines?.push(...modes, `${dialect.travel} Z${up} F${zFeed}`);
   if (start) {
-    if (!withinReach(start)) throw new Error('The start point must be inside the reachable plot area.');
     previous = machinePoint(start, s);
     lines?.push(`${dialect.travel} X${previous[0]} Y${previous[1]} F${travelFeed}`);
   }

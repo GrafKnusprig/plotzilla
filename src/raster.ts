@@ -67,7 +67,10 @@ function readRaster(bitmap: ImageBitmap, resolution: number): Raster {
 
 export async function importRaster(file: File, resolution = 120): Promise<Raster> {
   const bitmap = await createImageBitmap(file);
-  try { return readRaster(bitmap, resolution); }
+  try {
+    if (resolution === 0 && bitmap.width * bitmap.height > 2_000_000) throw new Error('Native resolution supports up to 2 million pixels. Resize the source image first.');
+    return readRaster(bitmap, resolution || Math.max(bitmap.width, bitmap.height));
+  }
   finally { bitmap.close(); }
 }
 
@@ -82,6 +85,21 @@ export async function importBitmapRasters(file: File) {
 }
 
 const bayer = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+
+export function bayerDot(x: number, y: number, gray: number, darkness: number) {
+  const threshold = (bayer[y % 4][x % 4] + .5) * 16 + darkness - 150;
+  return gray < Math.min(255, Math.max(0, threshold));
+}
+
+export function sampleRaster({ width, height, gray }: Raster, x: number, y: number) {
+  const sx = Math.max(0, Math.min(width - 1, x - .5));
+  const sy = Math.max(0, Math.min(height - 1, y - .5));
+  const left = Math.floor(sx), top = Math.floor(sy);
+  const right = Math.min(left + 1, width - 1), bottom = Math.min(top + 1, height - 1);
+  const fx = sx - left, fy = sy - top;
+  return (gray[top * width + left] * (1 - fx) + gray[top * width + right] * fx) * (1 - fy)
+    + (gray[bottom * width + left] * (1 - fx) + gray[bottom * width + right] * fx) * fy;
+}
 
 export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cutoff = 150, options?: Partial<EffectOptions>, { lineThickness = defaultPenWidth, scale = 1 } = {}): Paths {
   const config = effectOptions(options);
@@ -103,15 +121,8 @@ export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cut
     }
   };
   const pixel = (x: number, y: number) => gray[y * width + x];
-  const sampleAt = (x: number, y: number) => {
-    const sx = Math.max(0, Math.min(width - 1, x - .5));
-    const sy = Math.max(0, Math.min(height - 1, y - .5));
-    const left = Math.floor(sx), top = Math.floor(sy);
-    const right = Math.min(left + 1, width - 1), bottom = Math.min(top + 1, height - 1);
-    const fx = sx - left, fy = sy - top;
-    return (pixel(left, top) * (1 - fx) + pixel(right, top) * fx) * (1 - fy)
-      + (pixel(left, bottom) * (1 - fx) + pixel(right, bottom) * fx) * fy;
-  };
+  const source = { width, height, gray };
+  const sampleAt = (x: number, y: number) => sampleRaster(source, x, y);
   function contour(threshold: number) {
     // Trace an iso-luminance contour using marching squares on a white border.
     const sample = (x: number, y: number) => x < 0 || y < 0 || x >= width || y >= height ? 255 : pixel(x, y);
@@ -265,10 +276,7 @@ export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cut
         return dark;
       }, at, config.mark);
     } else {
-      runs(rows, cols, (x, y) => {
-        const threshold = (bayer[y % 4][x % 4] + .5) * 16 + cutoff - 150;
-        return sample(x, y) < Math.min(255, Math.max(0, threshold));
-      }, at, config.mark);
+      runs(rows, cols, (x, y) => bayerDot(x, y, sample(x, y), cutoff), at, config.mark);
     }
   }
   return paths;
