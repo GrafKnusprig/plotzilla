@@ -8,6 +8,7 @@ import { generateHandwriting, handwritingPaths, handwritingStyles, HandwritingUn
 import { importSvg } from './svg.ts';
 import { pathsToSvg, traceModes, type TraceMode, type TraceOptions } from './trace.ts';
 import { smoothPaths } from './smooth.ts';
+import { finite, makeProject, readProject, record, validPaths } from './project.ts';
 import { sameFill, useFill } from './useFill.ts';
 import { startPlotJob, type PlotJob, type PlotResult } from './plotJob.ts';
 import './style.css';
@@ -18,7 +19,7 @@ const initial: Settings = {
   up: NaN, down: NaN, drawFeed: 600, travelFeed: 1800, zFeed: 300,
 };
 
-type Artwork = { id: string; name: string; paths: Paths; text?: string; alignment?: Alignment; wrap?: boolean; textWidth?: number; textHeight?: number; handwritingStyle?: number; handwriting?: Paths[]; handwritingText?: string; raster?: Raster; thresholdRaster?: Raster; nativeRaster?: Raster; traceOptions?: TraceOptions; smoothing?: number; rasterFile?: File; importedSvg?: boolean; traceRaster?: Raster; traced?: boolean; traceCutoff?: number; traceMode?: TraceMode; traceFill?: boolean; crop?: CropRect; effect?: Effect; cutoff?: number; options?: EffectOptions; x: number; y: number; scale: number; angle: number };
+type Artwork = { id: string; name: string; paths: Paths; text?: string; alignment?: Alignment; wrap?: boolean; textWidth?: number; textHeight?: number; handwritingStyle?: number; handwriting?: Paths[]; handwritingText?: string; raster?: Raster; thresholdRaster?: Raster; nativeRaster?: Raster; traceOptions?: TraceOptions; smoothing?: number; rasterFile?: File; originalFile?: File; importedSvg?: boolean; traceRaster?: Raster; traced?: boolean; traceCutoff?: number; traceMode?: TraceMode; traceFill?: boolean; crop?: CropRect; effect?: Effect; cutoff?: number; options?: EffectOptions; x: number; y: number; scale: number; angle: number };
 const isSvgArtwork = (item: Artwork) => !!(item.importedSvg || item.traced);
 // Threshold paths depend on the machine width and the current artwork scale.
 const bitmapPaths = (raster: Raster, effect: Effect, cutoff?: number, options?: EffectOptions): Paths =>
@@ -39,7 +40,7 @@ const panels = ['Machine', 'Artwork', 'Startup', 'G-code'] as const;
 const storageKey = 'plotzilla.setup.v1';
 const wholeBed = { zoom: 1, x: 0, y: 0 };
 
-function downloadFile(contents: string, type: string, name: string) {
+function downloadFile(contents: BlobPart, type: string, name: string) {
   const url = URL.createObjectURL(new Blob([contents], { type }));
   const link = document.createElement('a');
   link.href = url;
@@ -48,14 +49,14 @@ function downloadFile(contents: string, type: string, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function loadSetup() {
+function loadSetup(projectSetup?: Record<string, unknown>) {
   const defaults = {
     preset: 'Custom' as Preset, flavor: 'Marlin' as GcodeFlavor, settings: { ...initial }, lineThickness: defaultPenWidth,
     anchor: 'First stroke' as Anchor, picked: undefined as Point | undefined, pause: false, dynamicPen: false, liftWhileTraveling: false, lowerWhileTraveling: false, optimizeTravel: false, endpointDwells: false, dwellMin: 100, dwellMax: 100,
     snippets: { start: gcodeFlavors.Marlin.start as string, end: '' }, effect: 'Threshold' as Effect, cutoff: 150, options: effectOptions(),
   };
   try {
-    const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
+    const saved = projectSetup ?? JSON.parse(localStorage.getItem(storageKey) ?? 'null');
     if (!saved) return defaults;
     if (saved.custom !== true && Object.hasOwn(presets, saved.preset)) defaults.preset = saved.preset;
     if (Object.hasOwn(gcodeFlavors, saved.flavor)) defaults.flavor = saved.flavor;
@@ -87,6 +88,35 @@ function loadSetup() {
     }
   } catch { /* Storage is optional. */ }
   return defaults;
+}
+
+async function restoreArtwork(value: unknown, original?: File): Promise<Artwork> {
+  if (!record(value) || typeof value.name !== 'string' || !validPaths(value.paths) || !finite(value.x) || !finite(value.y) ||
+      !finite(value.angle) || !finite(value.scale) || value.scale <= 0 || (value.text !== undefined && typeof value.text !== 'string') ||
+      (value.handwritingText !== undefined && typeof value.handwritingText !== 'string') ||
+      (value.handwriting !== undefined && (!Array.isArray(value.handwriting) || !value.handwriting.every(validPaths))) ||
+      (value.crop !== undefined && (!record(value.crop) || !['left', 'right', 'top', 'bottom'].every(key => finite((value.crop as Record<string, unknown>)[key]))))) {
+    throw new Error('Project contains invalid artwork data.');
+  }
+  for (const key of ['textWidth', 'textHeight', 'handwritingStyle', 'smoothing', 'traceCutoff', 'cutoff']) {
+    if (value[key] !== undefined && !finite(value[key])) throw new Error('Project contains invalid artwork settings.');
+  }
+  if ((value.traceOptions !== undefined && (!record(value.traceOptions) || !Object.values(value.traceOptions).every(finite))) ||
+      (value.options !== undefined && !record(value.options)) ||
+      (value.effect !== undefined && !effects.includes(value.effect as Effect)) ||
+      (value.traceMode !== undefined && !traceModes.includes(value.traceMode as TraceMode)) ||
+      (value.alignment !== undefined && !alignments.includes(value.alignment as Alignment))) {
+    throw new Error('Project contains incompatible artwork settings.');
+  }
+  const item = { ...value, id: crypto.randomUUID(), originalFile: original, rasterFile: undefined, raster: undefined, thresholdRaster: undefined, nativeRaster: undefined, traceRaster: undefined } as Artwork;
+  if (item.options) item.options = effectOptions(item.options);
+  if (original && !item.importedSvg) {
+    const bitmaps = await importBitmapRasters(original);
+    Object.assign(item, bitmaps, { rasterFile: original });
+    if (value.nativeResolution === true) item.nativeRaster = await importRaster(original, 0);
+    if (item.traced) item.traceRaster = item.nativeRaster ?? await importRaster(original, 360);
+  } else if (item.traced) throw new Error('Project is missing the bitmap for a traced artwork.');
+  return item;
 }
 
 function laidOutText(item: Artwork) {
@@ -143,6 +173,15 @@ function App() {
   const [importing, setImporting] = useState(false);
   const [dropDepth, setDropDepth] = useState(0);
   const [importErrors, setImportErrors] = useState<string[]>([]);
+  const [project, setProject] = useState<{ setup: ReturnType<typeof loadSetup>; art: Artwork[] }>();
+  const [exportMenu, setExportMenu] = useState(false);
+  const [packingProject, setPackingProject] = useState(false);
+  const projectDialog = useRef<HTMLDialogElement>(null);
+  const aboutDialog = useRef<HTMLDialogElement>(null);
+  const openAbout = () => aboutDialog.current?.showModal();
+  useEffect(() => {
+    if (project && !projectDialog.current?.open) projectDialog.current?.showModal();
+  }, [project]);
   const [tracing, setTracing] = useState<string>();
   const queuedTraces = useRef(new Set<string>());
   const [traceError, setTraceError] = useState<{ id: string; message: string }>();
@@ -246,6 +285,8 @@ function App() {
   }), [art, fillJobs, fills, lineThickness]);
   const allPaths = useMemo(() => drawings.flatMap(drawing => drawing.source), [drawings]);
   const reach = reachableArea({ ...settings, width, height });
+  const usableWidth = Math.max(0, reach.right - reach.left);
+  const usableHeight = Math.max(0, reach.top - reach.bottom);
   const reachableCutout = reach.right > reach.left && reach.top > reach.bottom
     ? `M ${reach.left} ${height - reach.top} H ${reach.right} V ${height - reach.bottom} H ${reach.left} Z` : '';
   const box = bounds(allPaths);
@@ -310,8 +351,21 @@ function App() {
   }
 
   async function loadImages(files: File[]) {
-    if (importing || !files.length) return;
+    if (importing || project || !files.length) return;
     setImporting(true);
+    if (files.some(file => /\.zip$/i.test(file.name) || file.type === 'application/zip')) {
+      setImportErrors([]);
+      try {
+        if (files.length !== 1) throw new Error('Import a project ZIP by itself.');
+        const archive = await readProject(files[0]);
+        const restored: Artwork[] = [];
+        for (const [i, item] of archive.artwork.entries()) restored.push(await restoreArtwork(item, archive.originals[i]));
+        setProject({ setup: loadSetup(archive.setup), art: restored });
+      } catch (error) {
+        setImportErrors([error instanceof Error ? error.message : 'Could not open the project ZIP.']);
+      } finally { setImporting(false); }
+      return;
+    }
     const loaded: Artwork[] = [], errors: string[] = [];
     for (const file of files) {
       try {
@@ -320,7 +374,7 @@ function App() {
         const raster = bitmaps?.raster;
         const paths = raster ? bitmapPaths(raster, effect, cutoff, options) : await importSvg(file);
         const index = loaded.length;
-        loaded.push({ id: crypto.randomUUID(), name: file.name, paths, raster, thresholdRaster: bitmaps?.thresholdRaster, rasterFile: raster ? file : undefined, importedSvg: vector, effect, cutoff, options,
+        loaded.push({ id: crypto.randomUUID(), name: file.name, paths, raster, thresholdRaster: bitmaps?.thresholdRaster, rasterFile: raster ? file : undefined, importedSvg: vector, originalFile: file, effect, cutoff, options,
           x: (bedValid ? width : 200) * (.5 + .18 * Math.sin(index * 2)),
           y: (bedValid ? height : 200) * (.5 + .18 * Math.sin(index * 3)),
           scale: bedValid ? Math.min(1, Math.min(width, height) / 120) : 1, angle: 0 });
@@ -600,7 +654,7 @@ function App() {
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || event.altKey) return;
+      if (project || aboutDialog.current?.open || event.defaultPrevented || event.isComposing || event.altKey) return;
       const target = event.target;
       if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return;
       const command = event.ctrlKey || event.metaKey;
@@ -632,7 +686,7 @@ function App() {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [art, removeSelected, selection, tool]);
+  }, [art, project, removeSelected, selection, tool]);
 
   const active = art.find(item => item.id === selected);
   const hatchLayerEnabled = (key: typeof hatchLayers[number][0]) => (active?.options?.[key] ?? effectLimits[key][0]) >= .5;
@@ -672,6 +726,69 @@ function App() {
         if (isSpeed && value < 0) return;
         setSettings(previous => ({ ...previous, [key]: value * units }));
       }} /></label>;
+  }
+
+  async function downloadProject() {
+    setExportMenu(false);
+    setPackingProject(true);
+    setExportError(undefined);
+    try {
+      const name = 'plotzilla-project.zip';
+      const browser = window as Window & {
+        showSaveFilePicker?: (options: { suggestedName: string; types: { description: string; accept: Record<string, string[]> }[] }) => Promise<FileSystemFileHandle>;
+      };
+      const handle = await browser.showSaveFilePicker?.({ suggestedName: name, types: [{ description: 'Plotzilla project ZIP', accept: { 'application/zip': ['.zip'] } }] });
+      const setup = { preset, flavor, settings, lineThickness, anchor, picked, pause, dynamicPen, endpointDwells, dwellMin, dwellMax, snippets, effect, cutoff, options, liftWhileTraveling, lowerWhileTraveling, optimizeTravel };
+      const items = art.map(({ raster, thresholdRaster, nativeRaster, traceRaster, rasterFile, originalFile, ...item }) => ({ ...item, nativeResolution: !!nativeRaster }));
+      const archive = await makeProject(setup, items, art.map(item => item.originalFile ?? item.rasterFile));
+      if (handle) {
+        const file = await handle.createWritable();
+        await file.write(archive);
+        await file.close();
+      } else downloadFile(archive, 'application/zip', name);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) setExportError(error instanceof Error ? error.message : 'Could not write the project ZIP.');
+    } finally { setPackingProject(false); }
+  }
+
+  function loadProject() {
+    if (!project) return;
+    const { setup: s, art } = project;
+    queuedTraces.current.clear();
+    hatchPresetApplied.current.clear();
+    cancelExport.current?.();
+    setExporting(false);
+    setExportMenu(false);
+    setExportError(undefined);
+    setTraceError(undefined);
+    setHandwritingError(undefined);
+    setImportErrors([]);
+    setArt(art);
+    setSelected('');
+    setView(wholeBed);
+    setTool(undefined);
+    setDraft([]);
+    setPicking(false);
+    setHandleMode('Resize');
+    setPanel('Machine');
+    setPreset(s.preset);
+    setFlavor(s.flavor);
+    setSettings(s.settings);
+    setLineThickness(s.lineThickness);
+    setThicknessInput(String(s.lineThickness));
+    setAnchor(s.anchor);
+    setPicked(s.picked);
+    setPause(s.pause);
+    setDynamicPen(s.dynamicPen);
+    setLiftWhileTraveling(s.liftWhileTraveling);
+    setLowerWhileTraveling(s.lowerWhileTraveling);
+    setOptimizeTravel(s.optimizeTravel);
+    setEndpointDwells(s.endpointDwells);
+    setDwellMin(s.dwellMin);
+    setDwellMax(s.dwellMax);
+    setSnippets(s.snippets);
+    setEffectDefaults({ effect: s.effect, cutoff: s.cutoff, options: s.options });
+    projectDialog.current?.close();
   }
 
   async function downloadSvg(paths: Paths, name: string) {
@@ -735,8 +852,8 @@ function App() {
 
   return <>
     <header>
-      <div className="brand"><img src={new URL('../logo/plotzilla-64.png', import.meta.url).href} alt="" width={40} height={40} /> Plotzilla</div>
-      <span className="app-version">Version {version.replace(/^(\d+\.\d+)\.0$/, '$1')}</span>
+      <button type="button" className="brand about-trigger" aria-haspopup="dialog" aria-label="About Plotzilla" onClick={openAbout}><img src={new URL('../logo/plotzilla-64.png', import.meta.url).href} alt="" width={40} height={40} /> Plotzilla</button>
+      <button type="button" className="app-version about-trigger" aria-haspopup="dialog" onClick={openAbout}>Version {version}</button>
     </header>
     <main>
       <section className="workspace" aria-labelledby="workspace-title">
@@ -745,7 +862,7 @@ function App() {
         <div className="toolbar" aria-label="Artwork controls">
           <label className="import icon-control" title={importing ? 'Importing…' : 'Import'}>
                       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4" /></svg>
-                      <input aria-label={importing ? 'Importing artwork' : 'Import artwork'} type="file" multiple accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,image/avif,image/svg+xml,.svg" disabled={importing} onChange={event => {
+                      <input aria-label={importing ? 'Importing artwork' : 'Import artwork'} type="file" multiple accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,image/avif,image/svg+xml,.svg,application/zip,.zip" disabled={importing} onChange={event => {
             const files = Array.from(event.currentTarget.files ?? []);
             event.currentTarget.value = '';
             if (files.length) void loadImages(files);
@@ -806,7 +923,7 @@ function App() {
           </svg> : <p role="status">Enter valid bed dimensions and pen offsets.</p>}
           {dropDepth > 0 && !importing && <div className="drop-overlay">Drop file here</div>}
         </div>
-        <footer><span>Origin: lower left</span><span>{Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0 ? `${width} × ${height} mm` : 'Invalid bed size'}</span><span title="Uses commanded speeds and assumed acceleration (XY: 500 mm/s², Z: 100 mm/s²), with slowdown at corners. Actual firmware settings may differ. Excludes initial travel, homing, custom G-code and manual pauses.">{fillPending ? 'Calculating fill…' : seconds !== undefined ? `Estimated plot time: ${formatDuration(seconds)} · ${allPaths.length.toLocaleString()} strokes` : request.job && !plotError ? 'Estimating plot time…' : 'Estimated plot time: —'}</span></footer>
+        <footer><span>Origin: lower left</span><span>{Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0 ? `${width} × ${height} mm${previewValid ? ` (${Number(usableWidth.toFixed(3))} × ${Number(usableHeight.toFixed(3))} mm)` : ''}` : 'Invalid bed size'}</span><span title="Uses commanded speeds and assumed acceleration (XY: 500 mm/s², Z: 100 mm/s²), with slowdown at corners. Actual firmware settings may differ. Excludes initial travel, homing, custom G-code and manual pauses.">{fillPending ? 'Calculating fill…' : seconds !== undefined ? `Estimated plot time: ${formatDuration(seconds)} · ${allPaths.length.toLocaleString()} strokes` : request.job && !plotError ? 'Estimating plot time…' : 'Estimated plot time: —'}</span></footer>
       </section>
       <aside aria-labelledby="settings-title">
         <h2 id="settings-title" className="eyebrow">SETTINGS</h2>
@@ -1043,10 +1160,33 @@ function App() {
         </div>
         <div className="export-panel">
         {(plotError || exportError) && <p className="hint" role="status">{plotError ?? exportError}</p>}
-        <button disabled={seconds === undefined || exporting} onClick={download}>{exporting ? 'Generating G-code…' : 'Download G-code'} <span aria-hidden="true">↓</span></button>
+        <div className="export-split" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setExportMenu(false); }} onKeyDown={event => { if (event.key === 'Escape') setExportMenu(false); }}>
+          <button disabled={seconds === undefined || exporting} onClick={download}>{exporting ? 'Generating G-code…' : 'Download G-code'}</button>
+          <button type="button" className="export-toggle" aria-label="More download options" aria-expanded={exportMenu} aria-controls="project-export" onClick={() => setExportMenu(open => !open)}>▾</button>
+          {exportMenu && <div id="project-export" className="export-options"><button type="button" className="secondary" disabled={packingProject || !!tracing} onClick={() => void downloadProject()}>Download Plotzilla Project</button></div>}
+        </div>
         </div>
       </aside>
     </main>
+    <dialog ref={aboutDialog} className="about-dialog" aria-labelledby="about-title" closedby="any">
+      <img className="about-splash" src={new URL('../logo/plotzilla-splash.png', import.meta.url).href} alt="Plotzilla" />
+      <div className="about-body">
+        <p className="eyebrow">VERSION {version}</p>
+        <h2 id="about-title">Thank you for using Plotzilla</h2>
+        <nav className="about-links" aria-label="Plotzilla links">
+          <a href="https://philippraven.com" target="_blank" rel="noopener noreferrer">philippraven.com</a>
+          <a href="https://github.com/GrafKnusprig/plotzilla" target="_blank" rel="noopener noreferrer">GitHub repository</a>
+        </nav>
+        <form method="dialog"><button className="secondary" autoFocus>Close</button></form>
+      </div>
+    </dialog>
+    <dialog ref={projectDialog} className="project-dialog" aria-labelledby="load-project-title" onClose={() => setProject(undefined)}>
+      <h2 id="load-project-title">Loading a project wipes the current workspace</h2>
+      <div className="tools">
+        <button type="button" className="secondary" autoFocus onClick={() => projectDialog.current?.close()}>Cancel</button>
+        <button type="button" onClick={loadProject}>Load</button>
+      </div>
+    </dialog>
   </>;
 }
 

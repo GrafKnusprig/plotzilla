@@ -13,3 +13,189 @@ Both launchers install dependencies if needed and open Plotzilla in your browser
 
 - **Handwriting:** The optional handwriting feature uses the pretrained model and style samples from [sjvasquez/handwriting-synthesis](https://github.com/sjvasquez/handwriting-synthesis). The model is not bundled or tracked as a Git submodule. Plotzilla offers an in-app installer on Windows x64; see the [handwriting setup guide](planning/handwriting.md) for manual setup on macOS and other platforms. Drafting text works without the model or Python.
 - **Drafting font:** Plotzilla uses Dr. A. V. Hershey’s Futural stroke data from [hersheytextjs](https://github.com/techninja/hersheytextjs), bundled in [`src/hershey.ts`](src/hershey.ts).
+
+# Features
+
+Version ranges show the first release with each feature and whether it is still supported.
+
+## Machine settings
+
+### Custom print area (v1.0.0 - latest)
+
+- `Width` and `Height` set the bed dimensions in millimeters.
+
+### Plotter presets (v1.0.0 - latest)
+
+- `Plotter profile` sets bed dimensions for Ender 3 Pro, Ender 3 Max Neo, Ender-3 V3 SE, Prusa MK4S, Prusa MINI+, or Bambu Lab A1.
+
+### G-code flavors (v1.0.0 - latest)
+
+- `G-code flavor` selects Marlin, Klipper, RepRapFirmware, Grbl, or LinuxCNC commands independently of the bed preset.
+
+### Pen offsets and reach (v1.0.0 - latest)
+
+- `Pen offset X/Y` compensates for the pen's position relative to the hotend. Right is +X; down in the preview is −Y.
+- Hatched areas are out of reach. Out-of-bounds paths block G-code export.
+
+### Pen height, speed, and line thickness (v1.0.0 - latest)
+
+- `Pen-up Z` and `Pen-down Z` set clearance and drawing height in millimeters.
+- `Draw`, `Travel`, and `Z speed` set movement speeds in mm/s.
+- `Line thickness` sets the pen's mark width for the preview and default fill spacing.
+
+### Dynamic pen and dwells (v1.0.0 - latest)
+
+- `Dynamic pen` eases into and out of each stroke.
+- `Endpoint dwells` pauses before every pen lift. Set `Min dwell` and `Max dwell` in milliseconds; equal values give a fixed pause.
+
+### Lift and lower while traveling (v1.0.0 - latest)
+
+- `Lift while traveling` overlaps the pen lift with XY travel between strokes.
+- `Lower while traveling` lowers the pen as it approaches the next stroke. Either can be enabled independently.
+
+### Remember last setup (v1.0.0 - latest)
+
+- The browser remembers machine settings, startup options, custom G-code, and defaults for new bitmap effects. Use a project ZIP to save artwork too.
+
+## Workspace
+
+### About dialog (v1.1.0 - latest)
+
+- Click `Plotzilla` or `Version` to see the splash image, full version number, homepage, and GitHub repository.
+
+### Preview and navigation (v1.0.0 - latest)
+
+- The dark workspace shows the bed, artwork bounds, and start point. Scroll to zoom; middle-drag to pan.
+
+### Import images and SVGs (v1.0.0 - latest)
+
+- `Import` accepts multiple PNG, JPEG, WebP, BMP, GIF, AVIF, and SVG files. You can also drop files on the preview.
+- SVG import reads paths, basic shapes, curves, and group transforms. Convert SVG text and referenced symbols to paths first.
+
+### Select, move, resize, and rotate (v1.0.0 - latest)
+
+- Click to select, drag to move, and click again to switch corner handles between resize and rotation. Hold `Ctrl` while rotating to snap to 15°.
+- `Shift`-click selects multiple items; `Ctrl+A` or `Cmd+A` selects all. `Delete` or `Backspace` removes the selection.
+- Arrow keys nudge selected artwork by 1 mm, or 10 mm with `Shift`. `Ctrl` or `Cmd` with an arrow key rotates in 15° steps.
+- `Center X/Y`, `Scale`, and `Rotation` allow exact placement.
+
+### Crop and align artwork (v1.0.0 - latest)
+
+- `Alt`-drag a resize handle to crop without deleting the original. `Reset crop` restores the full artwork.
+- Toolbar controls center artwork on the bed or align selected items along a shared axis.
+
+### Draw shapes (v1.0.0 - latest)
+
+- `Line` draws a straight stroke; hold `Ctrl` to snap to 45°.
+- `Rectangle` draws an outline; hold `Shift` for a square.
+
+### Usable bed dimensions (v1.1.0 - latest)
+
+- The footer shows the full bed size followed by the usable dimensions after pen offsets, in parentheses.
+
+### Plot-time estimate (v1.0.0 - latest)
+
+- The footer updates the estimated time and stroke count. Time includes drawing, inter-stroke travel, Z moves, and endpoint dwells, but excludes homing, custom commands, and manual pauses.
+
+## Text and handwriting
+
+### Drafting text (v1.0.0 - latest)
+
+- `Add text` creates editable, fixed-width, single-stroke Hershey lettering with support for printable ASCII and manual line breaks.
+- `Font size` sets the size in millimeters. `Alignment` sets left, center, or right alignment.
+
+### Word wrap (v1.0.0 - latest)
+
+- `Wrap words` enables `Box width` and `Box height`. Resizing the box reflows the text without changing its font size. Overflow is shown before export.
+
+### Local handwriting (v1.0.0 - latest)
+
+- `Convert to handwriting` generates pen strokes in one of 13 styles and preserves line breaks. Resize the strokes without reflowing them, or choose `Use drafting font` to switch back.
+- Requires a local Python bridge. `Install handwriting` sets it up on Windows x64; see the [setup guide](planning/handwriting.md) for other platforms.
+
+## Image effects
+
+### Native resolution (v1.0.0 - latest)
+
+- `Use native image resolution` skips downsampling for raster effects and SVG tracing on images up to 2 million pixels.
+
+### Line art (v1.0.0 - latest)
+
+- Fills dark bitmap areas with horizontal pen strokes.
+- `Brightness cutoff`, `Pixelate`, and `Line spacing` control the result; spacing can follow machine line thickness.
+
+### Outline (v1.0.0 - latest)
+
+- Traces the edges of dark regions as contour lines.
+- `Brightness cutoff` and optional `Second threshold` control which tonal edges appear.
+
+### Bayer dither (v1.0.0 - latest)
+
+- Uses an ordered grid of short marks to reproduce light and dark tones.
+- `Dither darkness`, `Density`, and `Mark length` control the marks.
+
+### Floyd–Steinberg dither (v1.0.0 - latest)
+
+- Spreads brightness error to nearby pixels for less visibly repeating marks.
+- `Dither darkness`, `Density`, and `Mark length` control the result.
+
+### Cross hatch (v1.0.0 - latest)
+
+- Draws layered lines at different angles to shade dark regions.
+- Set spacing, dash length, and gap globally; toggle layers and adjust each one's angle and brightness cutoff.
+
+## SVG conversion and editing
+
+### Outline trace (v1.0.0 - latest)
+
+- `Convert to SVG → Outline` turns the edges of dark bitmap regions into closed vector outlines.
+
+### Centerline trace (v1.0.0 - latest)
+
+- `Centerline` thins dark regions into strokes through their middle instead of outlining both sides.
+- Optional `Cleanup intensity` removes short branches and bridges small, aligned gaps.
+
+### Dithered trace (v1.0.0 - latest)
+
+- `Dithered` connects nearby Bayer dots into vector paths.
+- `Darkness`, `Density`, and `Merge distance` control the connections. Isolated dots are skipped.
+
+### Faint-line recovery (v1.0.0 - latest)
+
+- `Recover faint lines` adds a second threshold to outline and centerline tracing, keeping lighter pixels only if they connect to darker ink.
+
+### Fill closed outlines (v1.0.0 - latest)
+
+- Adds parallel pen strokes to traced outlines and imported SVGs. Spacing follows line thickness, holes stay open, and regions already covered by outlines are skipped.
+
+### Path smoothing (v1.0.0 - latest)
+
+- `Intensity` reduces jitter in imported or traced SVGs while keeping sharp turns. Set it to 0% to restore the original paths.
+
+### SVG download and bitmap restore (v1.0.0 - latest)
+
+- `Download SVG` saves the traced paths; `Restore bitmap` returns to the original raster effects.
+
+## Startup and export
+
+### Starting point and pause (v1.0.0 - latest)
+
+- `Starting point` uses the first stroke, a corner or center of the plot bounds, or a point picked in the preview.
+- `Pause before start` pauses after the pen reaches the start point with the pen lifted. Resume support depends on the controller.
+
+### Custom start and end G-code (v1.0.0 - latest)
+
+- `Custom start G-code` runs before plotting; `Custom end G-code` runs after the final lift. Verify custom commands on your machine.
+
+### Travel path optimization (v1.0.0 - latest)
+
+- `Optimize travel paths` can reorder and reverse strokes to shorten pen-up travel. It leaves the drawn geometry unchanged.
+
+### G-code download (v1.0.0 - latest)
+
+- `Download G-code` saves the validated job without connecting to a printer. Supported browsers open a Save As dialog.
+
+### Plotzilla project ZIPs (v1.1.0 - latest)
+
+- `Download Plotzilla Project` saves a ZIP with original uploads, generated artwork, layout, and settings in a versioned `plotzilla.json`.
+- Import the ZIP through `Import` or drag and drop. A confirmation dialog asks before replacing the current workspace. Supported browsers offer Save As when exporting.
