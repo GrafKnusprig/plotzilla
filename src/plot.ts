@@ -228,7 +228,7 @@ function dynamicStroke(lines: string[] | undefined, path: readonly Point[], feed
   }
 }
 
-export function preparePlot(source: Paths, s: Settings, start?: Point, pause = false, snippets?: { start: string; end: string }, dynamicPen = false, endpointDwells = false, dwellMin = 100, dwellMax = dwellMin, includeGcode = true, flavor: GcodeFlavor = 'Marlin') {
+export function preparePlot(source: Paths, s: Settings, start?: Point, pause = false, snippets?: { start: string; end: string }, dynamicPen = false, endpointDwells = false, dwellMin = 100, dwellMax = dwellMin, includeGcode = true, flavor: GcodeFlavor = 'Marlin', liftWhileTraveling = false, lowerWhileTraveling = false) {
   const dialect = gcodeFlavors[flavor];
   const { start: startCode, end: endCode } = snippets ?? { start: dialect.start, end: '' };
   if (dynamicPen && endpointDwells && (!Number.isInteger(dwellMin) || !Number.isInteger(dwellMax) || dwellMin < 1 || dwellMax > 10000 || dwellMin > dwellMax)) {
@@ -267,12 +267,20 @@ export function preparePlot(source: Paths, s: Settings, start?: Point, pause = f
     if (!start) throw new Error('Choose a start point before enabling pause.');
     lines?.push(dialect.pause);
   }
+  let arrivedDuringLift = false, alreadyLowered = false;
+  const lift = up - down;
+  const zSeconds = moveSeconds(lift, zFeed / 60, zAcceleration);
   for (const [index, path] of paths.entries()) {
     const [x, y] = path[0];
-    if (previous) seconds += moveSeconds(Math.hypot(x - previous[0], y - previous[1]), travelFeed / 60, xyAcceleration);
-    seconds += 2 * moveSeconds(up - down, zFeed / 60, zAcceleration);
+    if (!arrivedDuringLift) {
+      if (previous) seconds += moveSeconds(Math.hypot(x - previous[0], y - previous[1]), travelFeed / 60, xyAcceleration);
+      lines?.push(`${dialect.travel} X${x} Y${y} F${travelFeed}`);
+    }
+    if (!alreadyLowered) {
+      seconds += zSeconds;
+      lines?.push(`G1 Z${down} F${zFeed}`);
+    }
     const timer = strokeTimer();
-    lines?.push(`${dialect.travel} X${x} Y${y} F${travelFeed}`, `G1 Z${down} F${zFeed}`);
     if (dynamicPen) {
       dynamicStroke(lines, path, s.drawFeed, timer);
       if (endpointDwells) {
@@ -291,7 +299,31 @@ export function preparePlot(source: Paths, s: Settings, start?: Point, pause = f
     }
     seconds += timer.seconds();
     previous = path[path.length - 1];
-    lines?.push(`${dialect.travel} Z${up} F${zFeed}`);
+    const next = paths[index + 1]?.[0];
+    const from = previous;
+    const travels = !!next && (next[0] !== from[0] || next[1] !== from[1]);
+    alreadyLowered = travels && lowerWhileTraveling;
+    arrivedDuringLift = travels && (liftWhileTraveling || lowerWhileTraveling);
+    const midpoint: Point | undefined = next && alreadyLowered && liftWhileTraveling
+      ? [round((from[0] + next[0]) / 2), round((from[1] + next[1]) / 2)] : undefined;
+    function combined(a: Point, b: Point, z: number) {
+      const xy = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (!xy) {
+        lines?.push(`G1 Z${z} F${zFeed}`);
+        seconds += zSeconds;
+        return;
+      }
+      // Limit the XY and Z components of the coordinated move to their configured feeds.
+      const feed = Math.max(.001, Math.floor(1000 * Math.hypot(xy, lift) * Math.min(travelFeed / xy, zFeed / lift)) / 1000);
+      lines?.push(`G1 X${b[0]} Y${b[1]} Z${z} F${feed}`);
+      seconds += Math.max(moveSeconds(xy, feed * xy / Math.hypot(xy, lift) / 60, xyAcceleration), moveSeconds(lift, feed * lift / Math.hypot(xy, lift) / 60, zAcceleration));
+    }
+    if (next && travels && liftWhileTraveling) combined(from, midpoint ?? next, up);
+    else {
+      seconds += zSeconds;
+      lines?.push(`${dialect.travel} Z${up} F${zFeed}`);
+    }
+    if (next && alreadyLowered) combined(midpoint ?? from, next, down);
   }
   if (endCode.trim()) lines?.push('; Custom end G-code', endCode.trim());
   if (dialect.end) lines?.push(dialect.end);

@@ -50,7 +50,7 @@ function downloadFile(contents: string, type: string, name: string) {
 function loadSetup() {
   const defaults = {
     preset: 'Custom' as Preset, flavor: 'Marlin' as GcodeFlavor, settings: { ...initial }, lineThickness: defaultPenWidth,
-    anchor: 'First stroke' as Anchor, picked: undefined as Point | undefined, pause: false, dynamicPen: false, endpointDwells: false, dwellMin: 100, dwellMax: 100,
+    anchor: 'First stroke' as Anchor, picked: undefined as Point | undefined, pause: false, dynamicPen: false, liftWhileTraveling: false, lowerWhileTraveling: false, endpointDwells: false, dwellMin: 100, dwellMax: 100,
     snippets: { start: gcodeFlavors.Marlin.start as string, end: '' }, effect: 'Threshold' as Effect, cutoff: 150, options: effectOptions(),
   };
   try {
@@ -67,6 +67,8 @@ function loadSetup() {
     if (validPenWidth(saved.lineThickness)) defaults.lineThickness = saved.lineThickness;
     defaults.pause = saved.pause === true;
     defaults.dynamicPen = saved.dynamicPen === true;
+    defaults.liftWhileTraveling = saved.liftWhileTraveling === true;
+    defaults.lowerWhileTraveling = saved.lowerWhileTraveling === true;
     defaults.endpointDwells = saved.endpointDwells === true;
     for (const key of ['dwellMin', 'dwellMax'] as const) {
       const value = saved[key] ?? saved.dwellMs;
@@ -123,6 +125,8 @@ function App() {
   const [picking, setPicking] = useState(false);
   const [pause, setPause] = useState(saved.pause);
   const [dynamicPen, setDynamicPen] = useState(saved.dynamicPen);
+  const [liftWhileTraveling, setLiftWhileTraveling] = useState(saved.liftWhileTraveling);
+  const [lowerWhileTraveling, setLowerWhileTraveling] = useState(saved.lowerWhileTraveling);
   const [endpointDwells, setEndpointDwells] = useState(saved.endpointDwells);
   const [dwellMin, setDwellMin] = useState(saved.dwellMin);
   const [dwellMax, setDwellMax] = useState(saved.dwellMax);
@@ -130,9 +134,9 @@ function App() {
   const [{ effect, cutoff, options }, setEffectDefaults] = useState({ effect: saved.effect, cutoff: saved.cutoff, options: saved.options });
   useEffect(() => {
     try {
-      localStorage.setItem(storageKey, JSON.stringify({ preset, flavor, settings, lineThickness, anchor, picked, pause, dynamicPen, endpointDwells, dwellMin, dwellMax, snippets, effect, cutoff, options }));
+      localStorage.setItem(storageKey, JSON.stringify({ preset, flavor, settings, lineThickness, anchor, picked, pause, dynamicPen, endpointDwells, dwellMin, dwellMax, snippets, effect, cutoff, options, liftWhileTraveling, lowerWhileTraveling }));
     } catch { /* The workspace still works without local storage. */ }
-  }, [preset, flavor, settings, lineThickness, anchor, picked, pause, dynamicPen, endpointDwells, dwellMin, dwellMax, snippets, effect, cutoff, options]);
+  }, [preset, flavor, settings, lineThickness, anchor, picked, pause, dynamicPen, endpointDwells, dwellMin, dwellMax, snippets, effect, cutoff, options, liftWhileTraveling, lowerWhileTraveling]);
   const [importing, setImporting] = useState(false);
   const [importErrors, setImportErrors] = useState<string[]>([]);
   const [tracing, setTracing] = useState<string>();
@@ -248,8 +252,8 @@ function App() {
     if (fillPending || !allPaths.length) return {};
     if (drawings.some(drawing => drawing.overflow)) return { error: 'Text extends outside its box. Enlarge the box or reduce the font size.' };
     if (anchor === 'Pick on preview' && !start) return { error: 'Pick a start point or enter its coordinates.' };
-    return { job: [allPaths, { ...settings, width, height }, anchor === 'First stroke' && !pause ? undefined : start, pause, snippets, dynamicPen, endpointDwells, dwellMin, dwellMax, false, flavor] };
-  }, [drawings, fillPending, allPaths, settings, width, height, anchor, start?.[0], start?.[1], pause, snippets, dynamicPen, endpointDwells, dwellMin, dwellMax, flavor]);
+    return { job: [allPaths, { ...settings, width, height }, anchor === 'First stroke' && !pause ? undefined : start, pause, snippets, dynamicPen, endpointDwells, dwellMin, dwellMax, false, flavor, liftWhileTraveling, lowerWhileTraveling] };
+  }, [drawings, fillPending, allPaths, settings, width, height, anchor, start?.[0], start?.[1], pause, snippets, dynamicPen, endpointDwells, dwellMin, dwellMax, flavor, liftWhileTraveling, lowerWhileTraveling]);
   const [estimate, setEstimate] = useState<{ job: PlotJob; result: PlotResult }>();
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState<string>();
@@ -732,6 +736,8 @@ function App() {
           if (validPenWidth(valueAsNumber)) setLineThickness(valueAsNumber);
         }} onBlur={() => { if (!thicknessValid) setThicknessInput(String(lineThickness)); }} /></label></div>
                 {!thicknessValid && <p className="hint" role="status">Enter a line thickness between {minPenWidth} and {maxPenWidth} mm. Using {lineThickness} mm for now.</p>}
+                <label className="check" title="Between strokes, XY moves while the pen rises. The tip may drag before it clears the paper."><input type="checkbox" aria-description="Between strokes, XY moves while the pen rises. The tip may drag before it clears the paper." checked={liftWhileTraveling} onChange={event => setLiftWhileTraveling(event.target.checked)} /> Lift while traveling</label>
+                <label className="check" title="Between strokes, the pen lowers as XY approaches the next stroke. The tip may touch the paper early."><input type="checkbox" aria-description="Between strokes, the pen lowers as XY approaches the next stroke. The tip may touch the paper early." checked={lowerWhileTraveling} onChange={event => setLowerWhileTraveling(event.target.checked)} /> Lower while traveling</label>
                 <label className="check" title="Slows the pen at the start and end of each stroke."><input type="checkbox" aria-description="Slows the pen at the start and end of each stroke." checked={dynamicPen} onChange={event => {
                   setDynamicPen(event.target.checked);
                 }} /> Dynamic pen</label>

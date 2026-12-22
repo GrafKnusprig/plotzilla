@@ -5,6 +5,19 @@ import { bounds, clipPaths, dragRotation, drawShape, nextIncrement, preparePlot,
 const settings = { width: 10, height: 10, x: 1, y: 2, offsetX: 0.5, offsetY: -1, up: 4, down: 1, drawFeed: 600, travelFeed: 1200, zFeed: 300 };
 const source = [[[0, 0], [1.12345, 2]], [[3, 3], [4, 4]]];
 
+test('lift while traveling combines only the lift between strokes', () => {
+  const { gcode } = preparePlot(source, settings, undefined, false, { start: '', end: '' }, false, false, 100, 100, true, 'Marlin', true);
+  assert.match(gcode, /G0 Z4 F300\nG0 X0.5 Y3 F1200\nG1 Z1 F300/);
+  assert.match(gcode, /G1 X1.623 Y5 F600\nG1 X3.5 Y6 Z4 F[\d.]+\nG1 Z1 F300/);
+  assert.match(gcode, /G1 X4.5 Y7 F600\nG0 Z4 F300\n$/);
+});
+
+test('lower while traveling works alone or shares the move with lift', () => {
+  const run = lift => preparePlot(source, settings, undefined, false, { start: '', end: '' }, false, false, 100, 100, true, 'Marlin', lift, true).gcode;
+  assert.match(run(false), /G1 X1.623 Y5 F600\nG0 Z4 F300\nG1 X3.5 Y6 Z1 F[\d.]+\nG1 X4.5 Y7 F600/);
+  assert.match(run(true), /G1 X1.623 Y5 F600\nG1 X2.562 Y5.5 Z4 F[\d.]+\nG1 X3.5 Y6 Z1 F[\d.]+\nG1 X4.5 Y7 F600/);
+});
+
 test('crop trims segments without joining disconnected visible strokes', () => {
   const rect = { left: 0, right: 4, bottom: 0, top: 4 };
   const paths = [[[-1, 1], [1, 1], [5, 1], [5, 3], [3, 3], [3, 5]], [[-1, 4], [-1, 0]], [[0, 0], [4, 4]]];
