@@ -17,7 +17,7 @@ Both launchers install dependencies if needed and open Plotzilla in your browser
 # Supported filetypes
 
 - **Import:** PNG (`.png`), JPEG (`.jpg`, `.jpeg`), WebP (`.webp`), BMP (`.bmp`), GIF (`.gif`), AVIF (`.avif`), SVG (`.svg`), DXF (`.dxf`, text or binary), STL (`.stl`, ASCII or binary), and Plotzilla projects (`.zip`, with a compatible `plotzilla.json`).
-- **Export:** G-code (`.gcode`), traced SVG (`.svg`), and Plotzilla projects (`.zip`).
+- **Export:** G-code (`.gcode`), SVG (`.svg`), and Plotzilla projects (`.zip`).
 
 # Features
 
@@ -70,13 +70,15 @@ Version ranges show the first release with each feature and whether it is still 
 
 ### Preview and navigation (v1.0.0 - latest)
 
-- The dark workspace shows the bed, artwork bounds, and start point. Scroll to zoom; middle-drag to pan.
+- The dark workspace shows the bed, artwork bounds, and start point. Scroll to zoom; middle-drag or two-finger click and drag to pan.
 
 ### Select, move, resize, and rotate (v1.0.0 - latest)
 
 - Click to select, drag to move, and click again to switch corner handles between resize and rotation. Hold `Ctrl` while rotating to snap to 15°.
 - Drag from empty space to select artwork fully inside the selection box.
 - `Shift`-click selects multiple items; `Ctrl+A` or `Cmd+A` selects all. `Delete` or `Backspace` removes the selection.
+- `Ctrl+C` / `Ctrl+V` or `Cmd+C` / `Cmd+V` copies selected artwork within the app and pastes it at the pointer.
+- Artwork moved or resized beyond the bed returns into view; oversized artwork is centered.
 - Arrow keys move selected artwork to the next 1 mm increment, or 10 mm with `Shift`. `Ctrl` or `Cmd` with an arrow key rotates to the next 15° increment.
 - `Center X (mm)`, `Center Y (mm)`, `Scale (%)`, and `Rotation (°)` allow exact placement. Text uses `Font size (mm)` instead of scale.
 
@@ -229,6 +231,10 @@ Version ranges show the first release with each feature and whether it is still 
 ### G-code download (v1.0.0 - latest)
 
 - `Download G-code` saves the validated job without connecting to a printer. Supported browsers open a Save As dialog.
+
+### Plot SVG download (v1.1.0 - latest)
+
+- `More download options` → `Download SVG` saves all workspace artwork as paths, cropped to the artwork bounds. Supported browsers open a Save As dialog.
 
 ### Plotzilla project ZIPs (v1.1.0 - latest)
 

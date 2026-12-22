@@ -219,6 +219,13 @@ function App() {
   const [installingHandwriting, setInstallingHandwriting] = useState(false);
   const [handwritingError, setHandwritingError] = useState<{ id: string; message: string; offerInstall: boolean }>();
   const svg = useRef<SVGSVGElement>(null);
+  const copied = useRef<{ item: Artwork; frame?: readonly Point[] }[]>([]);
+  const mouse = useRef<Point | undefined>(undefined);
+  useEffect(() => {
+    const track = (event: globalThis.PointerEvent) => { mouse.current = [event.clientX, event.clientY]; };
+    window.addEventListener('pointermove', track);
+    return () => window.removeEventListener('pointermove', track);
+  }, []);
   const [view, setView] = useState(wholeBed);
   const [panning, setPanning] = useState(false);
   const [rotating, setRotating] = useState(false);
@@ -529,7 +536,7 @@ function App() {
 
   function begin(event: PointerEvent<SVGSVGElement>) {
     if (!previewValid || drag.current || pan.current || sketch.current || marquee.current) return;
-    if (event.button === 1) {
+    if (event.button === 1 || event.button === 2) {
       event.preventDefault();
       const inverse = event.currentTarget.getScreenCTM()?.inverse();
       if (!inverse || view.zoom === 1) return;
@@ -718,6 +725,16 @@ function App() {
     if (active?.id === event.pointerId && active.toggle && !active.moved && Math.hypot(event.clientX - active.screen[0], event.clientY - active.screen[1]) < 3) {
       setHandleMode(mode => mode === 'Resize' ? 'Rotate' : 'Resize');
     }
+    if (active?.id === event.pointerId && active.moved) {
+      const frames = new Map(drawings.filter(drawing => active.group.some(item => item.id === drawing.item.id) && drawing.frame).map(drawing => [drawing.item.id, bounds([drawing.frame!])]));
+      setArt(previous => previous.map(item => {
+        const frame = frames.get(item.id);
+        if (!frame) return item;
+        const dx = frame.right - frame.left > width ? width / 2 - (frame.left + frame.right) / 2 : Math.max(0, -frame.left) - Math.max(0, frame.right - width);
+        const dy = frame.top - frame.bottom > height ? height / 2 - (frame.bottom + frame.top) / 2 : Math.max(0, -frame.bottom) - Math.max(0, frame.top - height);
+        return { ...item, x: item.x + dx, y: item.y + dy };
+      }));
+    }
     clearDrag(event.pointerId);
   }
 
@@ -766,6 +783,31 @@ function App() {
         setPrimary(art[0]?.id ?? ''); setExtraSelection(art.slice(1).map(item => item.id));
         return;
       }
+      if (command && event.key.toLowerCase() === 'c' && selection.size) {
+        event.preventDefault();
+        copied.current = drawings.filter(({ item }) => selection.has(item.id)).map(({ item, frame }) => ({ item, frame }));
+        return;
+      }
+      if (command && event.key.toLowerCase() === 'v' && copied.current.length && previewValid && mouse.current) {
+        const matrix = svg.current?.getScreenCTM();
+        if (!matrix) return;
+        event.preventDefault();
+        const point = new DOMPoint(...mouse.current).matrixTransform(matrix.inverse());
+        const frames = copied.current.flatMap(({ frame }) => frame ? [frame] : []);
+        const box = frames.length ? bounds(frames) : undefined;
+        const cx = box ? (box.left + box.right) / 2 : copied.current[0].item.x;
+        const cy = box ? (box.bottom + box.top) / 2 : copied.current[0].item.y;
+        let dx = point.x - cx, dy = height - point.y - cy;
+        if (box) {
+          dx += box.right - box.left > width ? width / 2 - (cx + dx) : Math.max(0, -box.left - dx) - Math.max(0, box.right + dx - width);
+          dy += box.top - box.bottom > height ? height / 2 - (cy + dy) : Math.max(0, -box.bottom - dy) - Math.max(0, box.top + dy - height);
+        }
+        const copies = copied.current.map(({ item }) => ({ ...item, id: crypto.randomUUID(), x: item.x + dx, y: item.y + dy }));
+        setArt(previous => [...previous, ...copies]);
+        setPrimary(copies[0].id); setExtraSelection(copies.slice(1).map(item => item.id));
+        setHandleMode('Resize');
+        return;
+      }
       if (!selection.size) return;
       if (!command && (event.key === 'Delete' || event.key === 'Backspace')) {
         event.preventDefault();
@@ -777,13 +819,23 @@ function App() {
       event.preventDefault();
       const direction = event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 1 : -1;
       const step = event.shiftKey ? 10 : 1;
-      setArt(previous => previous.map(item => !selection.has(item.id) ? item : command
-        ? { ...item, angle: nextIncrement(item.angle, Math.PI / 12, direction) }
-        : { ...item, [axis]: nextIncrement(item[axis], step, direction) }));
+      const frames = new Map(drawings.filter(drawing => drawing.frame).map(drawing => [drawing.item.id, bounds([drawing.frame!])]));
+      setArt(previous => previous.map(item => {
+        if (!selection.has(item.id)) return item;
+        if (command) return { ...item, angle: nextIncrement(item.angle, Math.PI / 12, direction) };
+        let value = nextIncrement(item[axis], step, direction);
+        const frame = frames.get(item.id);
+        if (frame) {
+          const low = axis === 'x' ? frame.left : frame.bottom, high = axis === 'x' ? frame.right : frame.top, limit = axis === 'x' ? width : height;
+          const delta = value - item[axis];
+          value += high - low > limit ? limit / 2 - (low + high) / 2 - delta : Math.max(0, -low - delta) - Math.max(0, high + delta - limit);
+        }
+        return { ...item, [axis]: value };
+      }));
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [art, project, removeSelected, selection, tool]);
+  }, [art, drawings, height, previewValid, project, removeSelected, selection, tool, width]);
 
   const active = art.find(item => item.id === selected);
   const hatchLayerEnabled = (key: typeof hatchLayers[number][0]) => (active?.options?.[key] ?? effectLimits[key][0]) >= .5;
@@ -1012,7 +1064,7 @@ function App() {
           setDropDepth(0);
           void loadImages(Array.from(event.dataTransfer.files));
         }}>
-          {previewValid ? <svg ref={svg} className={panning ? 'panning' : picking || tool ? 'picking' : rotating ? 'rotating' : undefined} viewBox={`${view.x * width} ${view.y * height} ${width / view.zoom} ${height / view.zoom}`} role="img" aria-label="Plotter bed, artwork, combined plot area and start point" onPointerDown={begin} onPointerMove={move} onPointerUp={endDrag} onPointerCancel={event => clearDrag(event.pointerId)} onLostPointerCapture={event => clearDrag(event.pointerId)}>
+          {previewValid ? <svg ref={svg} className={panning ? 'panning' : picking || tool ? 'picking' : rotating ? 'rotating' : undefined} viewBox={`${view.x * width} ${view.y * height} ${width / view.zoom} ${height / view.zoom}`} role="img" aria-label="Plotter bed, artwork, combined plot area and start point" onContextMenu={event => event.preventDefault()} onPointerDown={begin} onPointerMove={move} onPointerUp={endDrag} onPointerCancel={event => clearDrag(event.pointerId)} onLostPointerCapture={event => clearDrag(event.pointerId)}>
             <defs><pattern id="unreachable-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
               <rect width="5" height="5" fill="var(--unreachable)" /><path d="M 0 0 V 5" stroke="var(--hatch)" strokeWidth="1" />
             </pattern></defs>
@@ -1323,7 +1375,10 @@ function App() {
         <div className="export-split" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setExportMenu(false); }} onKeyDown={event => { if (event.key === 'Escape') setExportMenu(false); }}>
           <button disabled={seconds === undefined || exporting} onClick={download}>{exporting ? 'Generating G-code…' : 'Download G-code'}</button>
           <button type="button" className="export-toggle" aria-label="More download options" aria-expanded={exportMenu} aria-controls="project-export" onClick={() => setExportMenu(open => !open)}>▾</button>
-          {exportMenu && <div id="project-export" className="export-options"><button type="button" className="secondary" disabled={packingProject || !!tracing} onClick={() => void downloadProject()}>Download Plotzilla Project</button></div>}
+          {exportMenu && <div id="project-export" className="export-options">
+            <button type="button" className="secondary" disabled={!allPaths.length || !!tracing || !!queuedTraces.current.size || fillPending || stlPending || !!stlError || drawings.some(drawing => drawing.rasterError || drawing.fillError || (drawing.item.id === traceError?.id && drawing.item.traced))} onClick={() => { setExportMenu(false); void downloadSvg(allPaths, 'plotzilla.svg'); }}>Download SVG</button>
+            <button type="button" className="secondary" disabled={packingProject || !!tracing} onClick={() => void downloadProject()}>Download Plotzilla Project</button>
+          </div>}
         </div>
         </div>
       </aside>
