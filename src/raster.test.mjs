@@ -85,6 +85,20 @@ test('vector fill is spaced in millimeters, skips holes, and ignores open paths'
   assert.throws(() => fillClosedLoops([square(0, 120)], 40.1), /Pen tip width/);
 });
 
+test('zig zag connects adjacent fill rows without crossing holes or separate islands', () => {
+  const square = (x, y, size) => [[x, y], [x + size, y], [x + size, y + size], [x, y + size], [x, y]];
+  const simple = fillClosedLoops([square(0, 0, 10)], 2, true);
+  assert.equal(simple.length, 1);
+  assert.equal(simple[0].length, 8);
+  const fill = fillClosedLoops([square(0, 0, 10), square(3, 3, 4), square(20, 0, 10)], 2, true);
+  assert.ok(fill.some(path => path.length > 2));
+  for (const path of fill) for (let i = 1; i < path.length; i++) {
+    const [a, b] = [path[i - 1], path[i]];
+    assert.ok(!(Math.min(a[0], b[0]) < 7 && Math.max(a[0], b[0]) > 3 && Math.min(a[1], b[1]) < 7 && Math.max(a[1], b[1]) > 3));
+    assert.ok(Math.max(a[0], b[0]) <= 10 || Math.min(a[0], b[0]) >= 20);
+  }
+});
+
 test('inset skips a pen-width neck and still fills both wide regions', () => {
   const outline = [[0, 0], [8, 0], [8, 3], [12, 3], [12, 0], [20, 0], [20, 8], [12, 8], [12, 5], [8, 5], [8, 8], [0, 8], [0, 0]];
   const fill = fillClosedLoops([outline], 2);

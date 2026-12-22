@@ -27,7 +27,7 @@ Version ranges show the first release with each feature and whether it is still 
 
 ### Custom print area (v1.0.0 - latest)
 
-- `Width` and `Height` set the bed dimensions in millimeters.
+- `Width (mm)` and `Height (mm)` set the bed dimensions.
 
 ### Plotter presets (v1.0.0 - latest)
 
@@ -39,19 +39,19 @@ Version ranges show the first release with each feature and whether it is still 
 
 ### Pen offsets and reach (v1.0.0 - latest)
 
-- `Pen offset X/Y` compensates for the pen's position relative to the hotend. Right is +X; down in the preview is −Y.
+- `Pen offset X (mm)` and `Pen offset Y (mm)` compensate for the pen's position relative to the hotend. Right is +X; down in the preview is −Y.
 - Hatched areas are out of reach. Out-of-bounds paths block G-code export.
 
 ### Pen height, speed, and line thickness (v1.0.0 - latest)
 
-- `Pen-up Z` and `Pen-down Z` set clearance and drawing height in millimeters.
-- `Draw`, `Travel`, and `Z speed` set movement speeds in mm/s.
-- `Line thickness` sets the pen's mark width for the preview and default fill spacing.
+- `Pen-up Z (mm)` and `Pen-down Z (mm)` set clearance and drawing height.
+- `Draw (mm/s)`, `Travel (mm/s)`, and `Z speed (mm/s)` set movement speeds.
+- `Line thickness (mm)` sets the pen's mark width for the preview and default fill spacing.
 
 ### Dynamic pen and dwells (v1.0.0 - latest)
 
 - `Dynamic pen` eases into and out of each stroke.
-- `Endpoint dwells` pauses before every pen lift. Set `Min dwell` and `Max dwell` in milliseconds; equal values give a fixed pause.
+- With `Dynamic pen` enabled, `Endpoint dwells` pauses before every pen lift. Set `Min dwell (ms)` and `Max dwell (ms)`; equal values give a fixed pause.
 
 ### Lift and lower while traveling (v1.0.0 - latest)
 
@@ -77,8 +77,8 @@ Version ranges show the first release with each feature and whether it is still 
 - Click to select, drag to move, and click again to switch corner handles between resize and rotation. Hold `Ctrl` while rotating to snap to 15°.
 - Drag from empty space to select artwork fully inside the selection box.
 - `Shift`-click selects multiple items; `Ctrl+A` or `Cmd+A` selects all. `Delete` or `Backspace` removes the selection.
-- Arrow keys nudge selected artwork by 1 mm, or 10 mm with `Shift`. `Ctrl` or `Cmd` with an arrow key rotates in 15° steps.
-- `Center X/Y`, `Scale`, and `Rotation` allow exact placement.
+- Arrow keys move selected artwork to the next 1 mm increment, or 10 mm with `Shift`. `Ctrl` or `Cmd` with an arrow key rotates to the next 15° increment.
+- `Center X (mm)`, `Center Y (mm)`, `Scale (%)`, and `Rotation (°)` allow exact placement. Text uses `Font size (mm)` instead of scale.
 
 ### Crop and align artwork (v1.0.0 - latest)
 
@@ -91,8 +91,8 @@ Version ranges show the first release with each feature and whether it is still 
 
 ### Draw shapes (v1.0.0 - latest)
 
-- `Line` draws a straight stroke; hold `Ctrl` to snap to 45°.
-- `Rectangle` draws an outline; hold `Shift` for a square.
+- `Draw line` draws a straight stroke; hold `Ctrl` to snap to 45°.
+- `Draw rectangle` draws an outline; hold `Shift` for a square.
 
 ### Usable bed dimensions (v1.1.0 - latest)
 
@@ -100,7 +100,7 @@ Version ranges show the first release with each feature and whether it is still 
 
 ### Plot-time estimate (v1.0.0 - latest)
 
-- The footer updates the estimated time and stroke count. Time includes drawing, inter-stroke travel, Z moves, and endpoint dwells, but excludes homing, custom commands, and manual pauses.
+- The footer updates the estimated time and stroke count. Time includes drawing, inter-stroke travel, Z moves, and endpoint dwells, but excludes initial travel, homing, custom commands, and manual pauses. It uses assumed acceleration and corner slowdown rather than firmware settings.
 
 ## 3D artwork
 
@@ -108,16 +108,16 @@ Version ranges show the first release with each feature and whether it is still 
 
 - Import an STL and select it in the workspace to inspect it in the `3D Object` viewer. Drag or use arrow keys to rotate; Shift-drag, middle-drag, right-drag, or Shift-arrow keys pan. Scroll to zoom; `Reset view` restores the camera.
 - The workspace shows the projected paths. Select the artwork to see its full or cropped camera frame and resize or crop it.
-- The WebGL viewer supports files up to 32 MB, including binary STL files with over 600,000 triangles. Project ZIPs preserve the STL and camera view.
+- The viewer and projection worker accept STL files up to 32 MiB, including binary files with over 600,000 triangles. All shaders use approximate depth rasterization, and complex views may exceed the projection limit. Project ZIPs preserve the STL and camera view.
 
-### Shader (v1.1.0 - latest)
+### Grease pencil (v1.1.0 - latest)
 
-- `Grease pencil` projects visible object edges into 2D plot paths and updates them as the camera moves. Hidden-edge removal is approximate; very complex views may exceed the projection limit.
-- `Simplify` suppresses shallow interior mesh edges, trims overlapping portions of near-parallel strokes, and reconnects aligned stroke ends across small gaps before simplifying the remaining paths. It also uses `Line thickness` and artwork scale to remove strokes already covered by longer contours. The slider ranges from 0–5 mm at 100% artwork scale; 0 mm keeps the original projection.
+- Select `Grease pencil` under `Shader` to project visible object edges into 2D plot paths that update as the camera moves. Hidden-edge removal is approximate.
+- `Simplify` suppresses shallow interior mesh edges, trims overlapping portions of near-parallel strokes, and reconnects aligned stroke ends across small gaps before simplifying the remaining paths. It also uses `Line thickness (mm)` and artwork scale to remove strokes already covered by longer contours. The slider ranges from 0–5 mm at 100% artwork scale; 0 mm keeps the original projection.
 
 ### 3D line art (v1.1.0 - latest)
 
-- `3D line art` is the default for new STL imports. It bends strokes over the visible contours and clips straight background strokes at the silhouette.
+- `3D line art` is the default for new STL imports. It bends strokes over the visible contours; when enabled, straight background strokes are clipped at the silhouette.
 - `Line distance` sets the spacing in millimeters at 100% artwork scale.
 - `Noise` varies the gaps between lines and, above ×1 `Weight`, the number of passes per line.
 - `Weight` sets the number of passes at zero noise; ×1 is a single pass, and extra passes are spaced half a pen width apart.
@@ -125,20 +125,28 @@ Version ranges show the first release with each feature and whether it is still 
 - `Show background` is off by default. Turn it on to add horizontal strokes behind the model.
 - `Show silhouette` adds a plot stroke along the model’s camera-view outline, including visible openings. It is on by default.
 
+### Cross hatch (v1.1.0 - latest)
+
+- `Cross hatch` draws up to four layers of angled strokes over the darker parts of the visible STL surface.
+- `Light intensity` adjusts the camera-relative directional light; `Line spacing (mm)` sets the hatch spacing at 100% artwork scale.
+- `Line angle (°)` rotates the hatch pattern. Each optional layer has an `Enabled` toggle and a `Relative angle (°)`; each layer has its own `Brightness cutoff`.
+- `Reset or rotate hatch angles` restores the preset for enabled layers; each subsequent press rotates the pattern by 15° until a layer or angle is changed.
+- `Show silhouette` outlines the model and its visible openings and is on by default. `Show background` extends the first hatch direction behind the model and is off by default.
+
 ## Text and handwriting
 
 ### Drafting text (v1.0.0 - latest)
 
 - `Add text` creates editable, fixed-width, single-stroke Hershey lettering with support for printable ASCII and manual line breaks.
-- `Font size` sets the size in millimeters. `Alignment` sets left, center, or right alignment.
+- `Font size (mm)` sets the size. `Alignment` sets left, center, or right alignment.
 
 ### Word wrap (v1.0.0 - latest)
 
-- `Wrap words` enables `Box width` and `Box height`. Resizing the box reflows the text without changing its font size. Overflow is shown before export.
+- `Wrap words` enables `Box width (mm)` and `Box height (mm)`. Resizing the box reflows the text without changing its font size. Overflow is shown before export.
 
 ### Local handwriting (v1.0.0 - latest)
 
-- `Convert to handwriting` generates pen strokes in one of 13 styles and preserves line breaks. Resize the strokes without reflowing them, or choose `Use drafting font` to switch back.
+- `Handwriting style` selects one of 13 styles; `Convert to handwriting` generates pen strokes and preserves line breaks. `Handwriting width (mm)` and `Handwriting height (mm)` resize the strokes without reflowing them. Choose `Use drafting font` to switch back; editing `Text` also clears the generated strokes. Convert again to apply a different style.
 - Requires a local Python bridge. `Install handwriting` sets it up on Windows x64; see the [setup guide](planning/handwriting.md) for other platforms.
 
 ## Image effects
@@ -150,7 +158,7 @@ Version ranges show the first release with each feature and whether it is still 
 ### Line art (v1.0.0 - latest)
 
 - Fills dark bitmap areas with horizontal pen strokes.
-- `Brightness cutoff`, `Pixelate`, and `Line spacing` control the result; spacing can follow machine line thickness.
+- `Brightness cutoff`, `Pixelate`, and `Line spacing (mm)` control the result; spacing can follow machine line thickness.
 
 ### Outline (v1.0.0 - latest)
 
@@ -160,45 +168,44 @@ Version ranges show the first release with each feature and whether it is still 
 ### Bayer dither (v1.0.0 - latest)
 
 - Uses an ordered grid of short marks to reproduce light and dark tones.
-- `Dither darkness`, `Density`, and `Mark length` control the marks.
+- `Dither darkness`, `Density (%)`, and `Mark length (%)` control the marks.
 
 ### Floyd–Steinberg dither (v1.0.0 - latest)
 
 - Spreads brightness error to nearby pixels for less visibly repeating marks.
-- `Dither darkness`, `Density`, and `Mark length` control the result.
+- `Dither darkness`, `Density (%)`, and `Mark length (%)` control the result.
 
 ### Cross hatch (v1.0.0 - latest)
 
 - Draws layered lines at different angles to shade dark regions.
-- Set spacing, dash length, and gap globally; toggle layers and adjust each one's angle and brightness cutoff.
+- `Line spacing (mm)` and `Dash length (mm)` apply to all layers; `Dash gap (mm)` appears when dashes are enabled. Toggle layers and adjust each one's angle and brightness cutoff; at least one layer stays enabled.
+- `Reset or rotate hatch angles` restores the preset and rotates it on subsequent presses.
 
 ## SVG conversion and editing
 
 ### Outline trace (v1.0.0 - latest)
 
-- `Convert to SVG → Outline` turns the edges of dark bitmap regions into closed vector outlines.
+- `Convert to SVG` traces the edges of dark bitmap regions into closed vector outlines. Select `Outline` under `Trace mode` to return to this mode.
 
 ### Centerline trace (v1.0.0 - latest)
 
 - `Centerline` thins dark regions into strokes through their middle instead of outlining both sides.
-- Optional `Cleanup intensity` removes short branches and bridges small, aligned gaps.
+- `Clean up centerlines` enables `Cleanup intensity` to remove short branches and bridge small, aligned gaps.
 
 ### Dithered trace (v1.0.0 - latest)
 
 - `Dithered` connects nearby Bayer dots into vector paths.
-- `Darkness`, `Density`, and `Merge distance` control the connections. Isolated dots are skipped.
+- `Darkness`, `Density (%)`, and `Merge distance (grid cells)` control the connections. Isolated dots are skipped.
 
 ### Faint-line recovery (v1.0.0 - latest)
 
-- `Recover faint lines` adds a second threshold to outline and centerline tracing, keeping lighter pixels only if they connect to darker ink.
+- `Recover faint lines` adds `Faint-line threshold` to outline and centerline tracing. When it is higher than `Brightness threshold`, lighter pixels are kept only if they connect to darker ink.
 
-### Fill closed outlines (v1.0.0 - latest)
+### Path operations (v1.0.0 - latest)
 
-- Adds parallel pen strokes to traced outlines and imported SVGs. Spacing follows line thickness, holes stay open, and regions already covered by outlines are skipped.
-
-### Path smoothing (v1.0.0 - latest)
-
-- `Intensity` reduces jitter in imported or traced SVGs while keeping sharp turns. Set it to 0% to restore the original paths.
+- `Path smoothing` reduces jitter in imported SVGs and DXFs or traced SVGs while keeping sharp turns. Set it to 0% to restore the original paths.
+- `Fill closed outlines` adds parallel pen strokes to Outline traces and imported SVGs or DXFs. Spacing follows line thickness, holes stay open, and regions already covered by outlines are skipped.
+- `Zig Zag` connects fill strokes where possible without crossing outlines or holes.
 
 ### SVG download and bitmap restore (v1.0.0 - latest)
 
@@ -208,7 +215,7 @@ Version ranges show the first release with each feature and whether it is still 
 
 ### Starting point and pause (v1.0.0 - latest)
 
-- `Starting point` uses the first stroke, a corner or center of the plot bounds, or a point picked in the preview.
+- `Starting point` uses the first stroke, a corner or center of the plot bounds, or `Pick on preview`. For the latter, pick a point or enter `Start X (mm)` and `Start Y (mm)`; use `Pick another point` to pick again.
 - `Pause before start` pauses after the pen reaches the start point with the pen lifted. Resume support depends on the controller.
 
 ### Custom start and end G-code (v1.0.0 - latest)
@@ -225,5 +232,5 @@ Version ranges show the first release with each feature and whether it is still 
 
 ### Plotzilla project ZIPs (v1.1.0 - latest)
 
-- `Download Plotzilla Project` saves a ZIP with original uploads, generated artwork, layout, and settings in a versioned `plotzilla.json`.
-- Import the ZIP through `Import` or drag and drop. A confirmation dialog asks before replacing the current workspace. Supported browsers offer Save As when exporting.
+- `More download options` → `Download Plotzilla Project` saves a ZIP with original uploads, generated artwork, layout, and settings in a versioned `plotzilla.json`.
+- Import the ZIP through `Import artwork` or drag and drop. A confirmation dialog asks before replacing the current workspace. Supported browsers offer Save As when exporting.

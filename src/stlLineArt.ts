@@ -20,7 +20,7 @@ function random(index: number) {
   return ((value ^ (value >>> 16)) >>> 0) / 2 ** 32;
 }
 
-function traceSilhouette({ depths, gw, gh, scale }: ReturnType<typeof rasterizeStlDepth>, { width, height }: StlEdgeView) {
+export function traceSilhouette({ depths, gw, gh, scale }: ReturnType<typeof rasterizeStlDepth>, { width, height }: StlEdgeView) {
   const stride = gw + 1;
   const outgoing = new Map<number, number[]>(), incoming = new Set<number>();
   const add = (a: number, b: number) => {

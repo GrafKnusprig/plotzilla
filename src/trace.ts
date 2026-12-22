@@ -203,7 +203,7 @@ export function traceBitmap(raster: Raster, cutoff: number, mode: TraceMode = 'o
 }
 
 
-export function fillClosedLoops(outlines: Paths, penWidth: number): Paths {
+export function fillClosedLoops(outlines: Paths, penWidth: number, zigZag = false): Paths {
   if (!validPenWidth(penWidth)) {
     throw new Error(`Pen tip width must be between ${minPenWidth} and ${maxPenWidth} mm.`);
   }
@@ -223,6 +223,7 @@ export function fillClosedLoops(outlines: Paths, penWidth: number): Paths {
   offset.Execute(inset, -Math.round(penWidth * grid / 2));
 
   const strokes: Point[][] = [];
+  let strokeCount = 0;
   for (const { outer, holes } of ClipperLib.JS.PolyTreeToExPolygons(inset)) {
     const loops = [outer, ...holes].map(loop => loop.map(({ X, Y }): Point => [X / grid, Y / grid]));
     const { bottom, top } = bounds(loops);
@@ -241,6 +242,7 @@ export function fillClosedLoops(outlines: Paths, penWidth: number): Paths {
     // Sweep only active edges so memory depends on one row, not every intersection in the image.
     edges.sort((a, b) => a.start - b.start);
     let next = 0, active: typeof edges = [];
+    let previousRow = -2;
     for (let row = 0; active.length || next < edges.length; row++) {
       active = active.filter(edge => edge.end > row);
       if (!active.length && next < edges.length) row = Math.max(row, edges[next].start);
@@ -250,8 +252,29 @@ export function fillClosedLoops(outlines: Paths, penWidth: number): Paths {
       const reverse = row % 2 !== 0;
       for (let i = reverse ? xs.length - 2 : 0; i >= 0 && i + 1 < xs.length; i += reverse ? -2 : 2) {
         if (xs[i + 1] - xs[i] < .001) continue;
-        strokes.push(reverse ? [[xs[i + 1], y], [xs[i], y]] : [[xs[i], y], [xs[i + 1], y]]);
-        if (strokes.length > 250_000) throw new Error('This fill would generate more than 250,000 strokes. Split the artwork into smaller jobs.');
+        // Keep connectors just inside the inset boundary, where polygon clipping includes them.
+        const margin = zigZag ? Math.min(.001, (xs[i + 1] - xs[i]) / 4) : 0;
+        const stroke: Point[] = reverse ? [[xs[i + 1] - margin, y], [xs[i] + margin, y]] : [[xs[i] + margin, y], [xs[i + 1] - margin, y]];
+        let connected = false;
+        if (zigZag && previousRow === row - 1) {
+          const previous = strokes[strokes.length - 1];
+          const from = previous[previous.length - 1], to = stroke[0];
+          const segment = [from, to].map(([x, y]) => ({ X: Math.round(x * grid), Y: Math.round(y * grid) }));
+          const clip = new ClipperLib.Clipper();
+          clip.AddPath(segment, ClipperLib.PolyType.ptSubject, false);
+          clip.AddPaths([outer, ...holes], ClipperLib.PolyType.ptClip, true);
+          const result = new ClipperLib.PolyTree();
+          clip.Execute(ClipperLib.ClipType.ctIntersection, result, ClipperLib.PolyFillType.pftEvenOdd, ClipperLib.PolyFillType.pftEvenOdd);
+          const length = (path: ClipperLib.Path) => path.slice(1).reduce((sum, point, index) => sum + Math.hypot(point.X - path[index].X, point.Y - path[index].Y), 0);
+          const inside = ClipperLib.Clipper.OpenPathsFromPolyTree(result).reduce((sum, path) => sum + length(path), 0);
+          if (inside >= length(segment) - 2) {
+            previous.push(...stroke);
+            connected = true;
+          }
+        }
+        if (!connected) strokes.push(stroke);
+        previousRow = row;
+        if (++strokeCount > 250_000) throw new Error('This fill would generate more than 250,000 strokes. Split the artwork into smaller jobs.');
       }
     }
   }

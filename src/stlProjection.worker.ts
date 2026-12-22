@@ -1,5 +1,6 @@
 import { parseStl, type Mesh } from './stlMesh.ts';
 import { projectStlEdges } from './stlEdges.ts';
+import { projectStlCrossHatch } from './stlCrossHatch.ts';
 import { projectStlLineArt } from './stlLineArt.ts';
 import { simplifyStlPaths } from './stlSimplify.ts';
 import { reduceStlInk } from './stlInk.ts';
@@ -22,10 +23,11 @@ self.onmessage = async (event: MessageEvent<{ job?: StlProjectionJob; active: st
       parsed = { vertices: mesh.vertices.slice(), normals: mesh.normals.slice() };
     }
     const view = { ...job.view, width: 600, height: 400 };
-    const pixels = job.lineArt ? projectStlLineArt(mesh, view, job.lineArt, job.penWidth)
+    const pixels = job.crossHatch ? projectStlCrossHatch(mesh, view, job.crossHatch)
+      : job.lineArt ? projectStlLineArt(mesh, view, job.lineArt, job.penWidth)
       : projectStlEdges(mesh, view, job.tolerance * Math.PI / 15);
     const projected = pixels.map(path => path.map(([x, y]): [number, number] => [(x - 300) * .1, (200 - y) * .1]));
-    const paths = job.lineArt ? projected : reduceStlInk(simplifyStlPaths(projected, job.tolerance), job.penWidth);
+    const paths = job.lineArt || job.crossHatch ? projected : reduceStlInk(simplifyStlPaths(projected, job.tolerance), job.penWidth);
     self.postMessage({ id: job.id, key: job.key, paths, mesh: parsed });
   } catch (reason) {
     self.postMessage({ id: job.id, key: job.key, mesh: parsed, error: reason instanceof Error ? reason.message : 'Could not project STL.' });

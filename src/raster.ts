@@ -101,6 +101,56 @@ export function sampleRaster({ width, height, gray }: Raster, x: number, y: numb
     + (gray[bottom * width + left] * (1 - fx) + gray[bottom * width + right] * fx) * fy;
 }
 
+export function hatchPaths(halfW: number, halfH: number, sampleStep: number, config: EffectOptions, marked: (x: number, y: number, threshold: number, first: boolean) => boolean): Paths {
+  const paths: Point[][] = [];
+  function hatch(angle: number, threshold: number, first: boolean) {
+    const radians = angle * Math.PI / 180;
+    const dx = Math.cos(radians), dy = Math.sin(radians);
+    const extent = Math.floor((halfW * Math.abs(dy) + halfH * Math.abs(dx)) / config.spacing);
+    for (let index = -extent; index <= extent; index++) {
+      const offset = index * config.spacing, ox = -dy * offset, oy = dx * offset;
+      let lo = -Infinity, hi = Infinity;
+      for (const [origin, direction, edge] of [[ox, dx, halfW], [oy, dy, halfH]]) {
+        if (Math.abs(direction) < 1e-10) {
+          if (Math.abs(origin) > edge) hi = -Infinity;
+        } else {
+          const a = (-edge - origin) / direction, b = (edge - origin) / direction;
+          lo = Math.max(lo, Math.min(a, b)); hi = Math.min(hi, Math.max(a, b));
+        }
+      }
+      if (!(hi > lo)) continue;
+      const at = (t: number): Point => [ox + dx * t, oy + dy * t];
+      const emit = (a: number, b: number) => { if (b - a >= .001) paths.push([at(a), at(b)]); };
+      function stroke(a: number, b: number) {
+        if (!config.dash) return emit(a, b);
+        const period = config.dash + config.gap;
+        for (let t = lo + Math.floor((a - lo) / period) * period; t < b; t += period) {
+          emit(Math.max(a, t), Math.min(b, t + config.dash));
+        }
+      }
+      const count = Math.ceil((hi - lo) / sampleStep);
+      const step = (hi - lo) / count;
+      let start: number | undefined;
+      for (let i = 0; i < count; i++) {
+        const t = lo + i * step;
+        const [x, y] = at(t + step / 2);
+        if (marked(x, y, threshold, first)) start ??= t;
+        else if (start !== undefined) { stroke(start, t); start = undefined; }
+      }
+      if (start !== undefined) stroke(start, hi);
+    }
+  }
+  const usedAngles = new Set<number>();
+  for (const [enabled, angle, cutoff] of hatchLayers) {
+    const offset = angle === 'angle' ? 0 : config[angle];
+    const direction = offset % 180;
+    if (config[enabled] < .5 || usedAngles.has(direction)) continue;
+    usedAngles.add(direction);
+    hatch(config.angle + offset, config[cutoff], enabled === 'firstLayer');
+  }
+  return paths;
+}
+
 export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cutoff = 150, options?: Partial<EffectOptions>, { lineThickness = defaultPenWidth, scale = 1 } = {}): Paths {
   const config = effectOptions(options);
   const paths: Point[][] = [];
@@ -174,53 +224,11 @@ export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cut
     if (config.secondContour >= .5 && config.secondCutoff !== cutoff) contour(config.secondCutoff);
   } else if (effect === 'Cross hatch') {
     const halfW = width * mm / 2, halfH = height * mm / 2;
-    function hatch(angle: number, threshold: number) {
-      const radians = angle * Math.PI / 180;
-      const dx = Math.cos(radians), dy = Math.sin(radians);
-      const extent = Math.floor((halfW * Math.abs(dy) + halfH * Math.abs(dx)) / config.spacing);
-      for (let index = -extent; index <= extent; index++) {
-        const offset = index * config.spacing, ox = -dy * offset, oy = dx * offset;
-        let lo = -Infinity, hi = Infinity;
-        for (const [origin, direction, edge] of [[ox, dx, halfW], [oy, dy, halfH]]) {
-          if (Math.abs(direction) < 1e-10) {
-            if (Math.abs(origin) > edge) hi = -Infinity;
-          } else {
-            const a = (-edge - origin) / direction, b = (edge - origin) / direction;
-            lo = Math.max(lo, Math.min(a, b)); hi = Math.min(hi, Math.max(a, b));
-          }
-        }
-        if (!(hi > lo)) continue;
-        const at = (t: number): Point => [ox + dx * t, oy + dy * t];
-        const emit = (a: number, b: number) => { if (b - a >= .001) paths.push([at(a), at(b)]); };
-        function stroke(a: number, b: number) {
-          if (!config.dash) return emit(a, b);
-          const period = config.dash + config.gap;
-          for (let t = lo + Math.floor((a - lo) / period) * period; t < b; t += period) {
-            emit(Math.max(a, t), Math.min(b, t + config.dash));
-          }
-        }
-        const count = Math.ceil((hi - lo) / (mm / 2));
-        const step = (hi - lo) / count;
-        let start: number | undefined;
-        for (let i = 0; i < count; i++) {
-          const t = lo + i * step;
-          const [x, y] = at(t + step / 2);
-          const col = Math.min(width - 1, Math.max(0, Math.floor((x + halfW) / mm)));
-          const row = Math.min(height - 1, Math.max(0, Math.floor((halfH - y) / mm)));
-          if (pixel(col, row) < threshold) start ??= t;
-          else if (start !== undefined) { stroke(start, t); start = undefined; }
-        }
-        if (start !== undefined) stroke(start, hi);
-      }
-    }
-    const usedAngles = new Set<number>();
-    for (const [enabled, angle, cutoff] of hatchLayers) {
-      const offset = angle === 'angle' ? 0 : config[angle];
-      const direction = offset % 180;
-      if (config[enabled] < .5 || usedAngles.has(direction)) continue;
-      usedAngles.add(direction);
-      hatch(config.angle + offset, config[cutoff]);
-    }
+    return hatchPaths(halfW, halfH, mm / 2, config, (x, y, threshold) => {
+      const col = Math.min(width - 1, Math.max(0, Math.floor((x + halfW) / mm)));
+      const row = Math.min(height - 1, Math.max(0, Math.floor((halfH - y) / mm)));
+      return pixel(col, row) < threshold;
+    });
   } else if (effect === 'Threshold') {
     const step = Math.max(minPenWidth, config.thresholdSpacing || lineThickness) / scale / mm;
     const cell = lineThickness * (1 + config.pixelate / 10) / scale / mm;

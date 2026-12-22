@@ -15,6 +15,7 @@ import { startPlotJob, type PlotJob, type PlotResult } from './plotJob.ts';
 import { initialStlView, StlViewer, type StlView } from './StlViewer.tsx';
 import { useStlProjection } from './useStlProjection.ts';
 import { defaultLineArt, lineArtControls, lineArtKeys, type LineArt } from './stlLineArt.ts';
+import { defaultCrossHatch, maxHatchIntensity, type CrossHatch } from './stlCrossHatch.ts';
 import './style.css';
 
 type Preset = keyof typeof presets;
@@ -23,7 +24,10 @@ const initial: Settings = {
   up: NaN, down: NaN, drawFeed: 600, travelFeed: 1800, zFeed: 300,
 };
 
-type Artwork = { id: string; name: string; paths: Paths; text?: string; alignment?: Alignment; wrap?: boolean; textWidth?: number; textHeight?: number; handwritingStyle?: number; handwriting?: Paths[]; handwritingText?: string; raster?: Raster; thresholdRaster?: Raster; nativeRaster?: Raster; traceOptions?: TraceOptions; smoothing?: number; rasterFile?: File; originalFile?: File; dxfUnit?: DxfUnit; importedSvg?: boolean; is3d?: boolean; stlView?: StlView; stlSimplify?: number; stlShader?: 'Grease pencil' | '3D line art'; stlLineArt?: LineArt; traceRaster?: Raster; traced?: boolean; traceCutoff?: number; traceMode?: TraceMode; traceFill?: boolean; crop?: CropRect; effect?: Effect; cutoff?: number; options?: EffectOptions; x: number; y: number; scale: number; angle: number };
+const stlShaders = ['3D line art', 'Grease pencil', 'Cross hatch'] as const;
+type StlShader = typeof stlShaders[number];
+
+type Artwork = { id: string; name: string; paths: Paths; text?: string; alignment?: Alignment; wrap?: boolean; textWidth?: number; textHeight?: number; handwritingStyle?: number; handwriting?: Paths[]; handwritingText?: string; raster?: Raster; thresholdRaster?: Raster; nativeRaster?: Raster; traceOptions?: TraceOptions; smoothing?: number; rasterFile?: File; originalFile?: File; dxfUnit?: DxfUnit; importedSvg?: boolean; is3d?: boolean; stlView?: StlView; stlSimplify?: number; stlShader?: StlShader; stlCrossHatch?: CrossHatch; stlLineArt?: LineArt; traceRaster?: Raster; traced?: boolean; traceCutoff?: number; traceMode?: TraceMode; traceFill?: boolean; traceFillZigZag?: boolean; crop?: CropRect; effect?: Effect; cutoff?: number; options?: EffectOptions; x: number; y: number; scale: number; angle: number };
 const isSvgArtwork = (item: Artwork) => !!(item.importedSvg || item.traced);
 // Threshold paths depend on the machine width and the current artwork scale.
 const bitmapPaths = (raster: Raster, effect: Effect, cutoff?: number, options?: EffectOptions): Paths =>
@@ -109,7 +113,10 @@ async function restoreArtwork(value: unknown, original?: File): Promise<Artwork>
   if ((value.traceOptions !== undefined && (!record(value.traceOptions) || !Object.values(value.traceOptions).every(finite))) ||
       (value.options !== undefined && !record(value.options)) ||
       (value.is3d !== undefined && typeof value.is3d !== 'boolean') ||
-      (value.stlShader !== undefined && value.stlShader !== 'Grease pencil' && value.stlShader !== '3D line art') ||
+      (value.stlShader !== undefined && !stlShaders.some(shader => shader === value.stlShader)) ||
+      (value.stlCrossHatch !== undefined && (!record(value.stlCrossHatch) || !record(value.stlCrossHatch.hatch) ||
+        !finite(value.stlCrossHatch.intensity) || value.stlCrossHatch.intensity < 0 || value.stlCrossHatch.intensity > maxHatchIntensity ||
+        typeof value.stlCrossHatch.background !== 'boolean' || typeof value.stlCrossHatch.silhouette !== 'boolean')) ||
       (value.stlLineArt !== undefined && (!record(value.stlLineArt) ||
         (value.stlLineArt.background !== undefined && typeof value.stlLineArt.background !== 'boolean') ||
         (value.stlLineArt.silhouette !== undefined && typeof value.stlLineArt.silhouette !== 'boolean') || !lineArtKeys.every(key => {
@@ -128,6 +135,7 @@ async function restoreArtwork(value: unknown, original?: File): Promise<Artwork>
   }
   const item = { ...value, id: crypto.randomUUID(), originalFile: original, rasterFile: undefined, raster: undefined, thresholdRaster: undefined, nativeRaster: undefined, traceRaster: undefined } as Artwork;
   if (item.options) item.options = effectOptions(item.options);
+  if (item.stlCrossHatch) item.stlCrossHatch = { ...item.stlCrossHatch, hatch: effectOptions({ ...item.stlCrossHatch.hatch, firstLayer: 1 }) };
   if (item.stlLineArt) item.stlLineArt = { ...defaultLineArt, ...item.stlLineArt };
   if (item.is3d && !original) throw new Error('Project is missing the STL file for a 3D artwork.');
   if (original && !item.importedSvg && !item.is3d) {
@@ -250,9 +258,10 @@ function App() {
   const stlJobs = useMemo(() => art.filter(item => item.is3d && item.originalFile).map(item => {
     const view = item.stlView ?? initialStlView;
     const lineArt = item.stlShader === '3D line art' ? item.stlLineArt ?? defaultLineArt : undefined;
-    const tolerance = lineArt ? 0 : item.stlSimplify ?? 0;
+    const crossHatch = item.stlShader === 'Cross hatch' ? item.stlCrossHatch ?? defaultCrossHatch : undefined;
+    const tolerance = lineArt || crossHatch ? 0 : item.stlSimplify ?? 0;
     const penWidth = tolerance > 0 || (lineArt && lineArt.weight > 0) ? lineThickness / item.scale : 0;
-    return { id: item.id, file: item.originalFile!, view, tolerance, penWidth, lineArt, key: JSON.stringify([view, tolerance, penWidth, lineArt]) };
+    return { id: item.id, file: item.originalFile!, view, tolerance, penWidth, lineArt, crossHatch, key: JSON.stringify([view, tolerance, penWidth, lineArt, crossHatch]) };
   }), [art, lineThickness]);
   const stl = useStlProjection(stlJobs);
   const stlPending = stlJobs.some(job => stl.results.get(job.id)?.key !== job.key);
@@ -261,7 +270,7 @@ function App() {
     return result?.key === job.key && result.error ? `${art.find(item => item.id === job.id)?.name}: ${result.error}` : undefined;
   }).find(Boolean) ?? (art.some(item => item.is3d && !item.originalFile) ? 'A 3D artwork is missing its STL file.' : undefined);
   const fillJobs = useMemo(() => art.filter(item => !item.is3d && isSvgArtwork(item) && (item.importedSvg || (item.traceMode ?? 'outline') === 'outline') && item.traceFill && item.paths.length).map(item => ({
-    id: item.id, paths: smoothPaths(item.paths, item.smoothing ?? 0), scale: item.scale, width: lineThickness,
+    id: item.id, paths: smoothPaths(item.paths, item.smoothing ?? 0), scale: item.scale, width: lineThickness, zigZag: !!item.traceFillZigZag,
   })), [art, lineThickness]);
   const fills = useFill(fillJobs);
   const drawings = useMemo(() => art.map(item => {
@@ -797,11 +806,22 @@ function App() {
     }
   }
 
-  function effectSlider(key: keyof EffectOptions, label: string, step = 1) {
+  function hatchResetButton(id: string, options: EffectOptions, apply: (options: EffectOptions) => void) {
+    return <div className="toolbar offsets">
+      <button type="button" className="secondary icon-control" aria-label="Reset or rotate hatch angles" title="Reset hatch angles for enabled layers. Click again to rotate by 15°." onClick={() => {
+        apply(resetHatchAngles(options, hatchPresetApplied.current.has(id)));
+        hatchPresetApplied.current.add(id);
+      }}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 1 2.6 6.4M3 12V5m0 7h7" /></svg>
+      </button>
+    </div>;
+  }
+
+  function effectSlider(key: keyof EffectOptions, label: string, step = 1, options = active?.options, change = updateOption) {
     const [fallback, min, max] = effectLimits[key];
-    const value = active?.options?.[key] ?? fallback;
+    const value = options?.[key] ?? fallback;
     return <label>{label}: {value}<input type="range" min={min} max={max} step={step} value={value}
-      onChange={event => updateOption(key, event.currentTarget.valueAsNumber)} /></label>;
+      onChange={event => change(key, event.currentTarget.valueAsNumber)} /></label>;
   }
 
   function field(key: keyof Settings, label: string, units = 1) {
@@ -1071,7 +1091,7 @@ function App() {
 
         {active?.is3d && active.originalFile && <>
           <StlViewer key={active.id} file={active.originalFile} sharedMesh mesh={stl.results.get(active.id)?.mesh} initialView={active.stlView ?? initialStlView} onViewChange={view => setArt(previous => previous.map(item => item.id === active.id ? { ...item, stlView: view } : item))} />
-          <h3>Shader</h3><label>Shader<select value={active.stlShader ?? 'Grease pencil'} onChange={event => updateSelected({ stlShader: event.currentTarget.value === '3D line art' ? '3D line art' : 'Grease pencil' })}><option>3D line art</option><option>Grease pencil</option></select></label>
+          <h3>Shader</h3><label>Shader<select value={active.stlShader ?? 'Grease pencil'} onChange={event => updateSelected({ stlShader: event.currentTarget.value as StlShader })}>{stlShaders.map(shader => <option key={shader}>{shader}</option>)}</select></label>
           {active.stlShader === '3D line art' ? (() => {
             const options = active.stlLineArt ?? defaultLineArt;
             return <>{lineArtKeys.map(key => {
@@ -1081,6 +1101,31 @@ function App() {
             })}
               <label className="check"><input type="checkbox" checked={options.background} onChange={event => updateSelected({ stlLineArt: { ...options, background: event.currentTarget.checked } })} /> Show background</label>
               <label className="check"><input type="checkbox" checked={options.silhouette} onChange={event => updateSelected({ stlLineArt: { ...options, silhouette: event.currentTarget.checked } })} /> Show silhouette</label>
+            </>;
+          })() : active.stlShader === 'Cross hatch' ? (() => {
+            const options = active.stlCrossHatch ?? defaultCrossHatch;
+            const update = (patch: Partial<CrossHatch>) => updateSelected({ stlCrossHatch: { ...options, ...patch } });
+            const change = (key: keyof EffectOptions, value: number) => {
+              if (hatchLayers.some(([enabled, angle]) => key === enabled || key === angle)) hatchPresetApplied.current.delete(active.id);
+              update({ hatch: effectOptions({ ...options.hatch, [key]: value }) });
+            };
+            const slider = (key: keyof EffectOptions, label: string, step = 1) => effectSlider(key, label, step, options.hatch, change);
+            return <>
+              <label>Light intensity ({options.intensity}%)<input type="range" min={0} max={maxHatchIntensity} value={options.intensity} onChange={event => update({ intensity: event.currentTarget.valueAsNumber })} /></label>
+              {slider('spacing', 'Line spacing (mm)', .1)}
+              {hatchResetButton(active.id, options.hatch, hatch => update({ hatch }))}
+              {hatchLayers.map(([enabled, angle, cutoff, name], index) => {
+                const checked = options.hatch[enabled] >= .5;
+                return <fieldset key={enabled}><legend>{name} layer</legend>
+                  {index > 0 && <label className="check"><input type="checkbox" checked={checked} onChange={event => change(enabled, Number(event.currentTarget.checked))} /> Enabled</label>}
+                  {checked && <div className="fields">
+                    {slider(angle, index === 0 ? 'Line angle (°)' : 'Relative angle (°)')}
+                    {slider(cutoff, 'Brightness cutoff')}
+                  </div>}
+                </fieldset>;
+              })}
+              <label className="check"><input type="checkbox" checked={options.background} onChange={event => update({ background: event.currentTarget.checked })} /> Show background</label>
+              <label className="check"><input type="checkbox" checked={options.silhouette} onChange={event => update({ silhouette: event.currentTarget.checked })} /> Show silhouette</label>
             </>;
           })() : <label>Simplify ({(active.stlSimplify ?? 0).toFixed(2)} mm)<input type="range" min={0} max={maxStlSimplify} step={.01} value={active.stlSimplify ?? 0} onChange={event => updateSelected({ stlSimplify: event.currentTarget.valueAsNumber })} /></label>}
           {stlError && <p className="hint" role="status">{stlError}</p>}
@@ -1148,10 +1193,6 @@ function App() {
               {active.traceOptions?.cleanup !== undefined && <label>Cleanup intensity: {active.traceOptions.cleanup}<input type="range" min={1} max={100} value={active.traceOptions.cleanup} onChange={event => changeTrace(active, { traceOptions: { ...active.traceOptions, cleanup: event.currentTarget.valueAsNumber } })} /></label>}
             </>}
           </>}
-          {active.traced && (active.traceMode ?? 'outline') === 'outline' && <>
-            <label className="check"><input type="checkbox" checked={!!active.traceFill} onChange={event => updateSelected({ traceFill: event.target.checked })} /> Fill closed outlines</label>
-            {activeDrawing?.fillError && <p className="hint" role="status">{activeDrawing.fillError}</p>}
-          </>}
           {active.traced && tracing === active.id && <p className="hint" role="status">Tracing…</p>}
           {active.traced && <h3>File</h3>}
           <div className="tools offsets">
@@ -1169,13 +1210,14 @@ function App() {
 
           {traceError?.id === active.id && <p className="hint" role="status">{traceError.message}</p>}
         </section>}
-        {active?.importedSvg && <>
-          <label className="check"><input type="checkbox" checked={!!active.traceFill} onChange={event => updateSelected({ traceFill: event.target.checked })} /> Fill closed outlines</label>
-          {activeDrawing?.fillError && <p className="hint" role="status">{activeDrawing.fillError}</p>}
-        </>}
-        {active && isSvgArtwork(active) && <section aria-labelledby="smoothing-title">
-          <h3 id="smoothing-title">Path smoothing</h3>
-          <label>Intensity: {active.smoothing ?? 0}%<input type="range" min={0} max={100} value={active.smoothing ?? 0} onChange={event => updateSelected({ smoothing: event.currentTarget.valueAsNumber })} /></label>
+        {active && isSvgArtwork(active) && <section aria-labelledby="path-operations-title">
+          <h3 id="path-operations-title">Path operations</h3>
+          <label>Path smoothing: {active.smoothing ?? 0}%<input type="range" min={0} max={100} value={active.smoothing ?? 0} onChange={event => updateSelected({ smoothing: event.currentTarget.valueAsNumber })} /></label>
+          {(active.importedSvg || (active.traced && (active.traceMode ?? 'outline') === 'outline')) && <>
+            <label className="check"><input type="checkbox" checked={!!active.traceFill} onChange={event => updateSelected({ traceFill: event.target.checked })} /> Fill closed outlines</label>
+            {active.traceFill && <label className="check"><input type="checkbox" checked={!!active.traceFillZigZag} onChange={event => updateSelected({ traceFillZigZag: event.target.checked })} /> Zig Zag</label>}
+            {activeDrawing?.fillError && <p className="hint" role="status">{activeDrawing.fillError}</p>}
+          </>}
         </section>}
         {active?.raster && !active.traced && <section aria-labelledby="effects-title">
           <h3 id="effects-title">Image effects</h3>
@@ -1210,15 +1252,7 @@ function App() {
                 {effectSlider('dash', 'Dash length (mm)', .25)}
                 {!!active.options?.dash && effectSlider('gap', 'Dash gap (mm)', .25)}
               </div>
-              <div className="toolbar offsets">
-                <button type="button" className="secondary icon-control" aria-label="Reset or rotate hatch angles" title="Reset hatch angles for enabled layers. Click again to rotate by 15°." onClick={() => {
-                  const options = resetHatchAngles(active.options ?? effectOptions(), hatchPresetApplied.current.has(active.id));
-                  applyEffect('Cross hatch', active.cutoff ?? 150, options);
-                  hatchPresetApplied.current.add(active.id);
-                }}>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 1 2.6 6.4M3 12V5m0 7h7" /></svg>
-                </button>
-              </div>
+              {hatchResetButton(active.id, active.options ?? effectOptions(), options => applyEffect('Cross hatch', active.cutoff ?? 150, options))}
             </div>
             {hatchLayers.map(([enabled, angle, cutoff, name]) => {
               const checked = hatchLayerEnabled(enabled);

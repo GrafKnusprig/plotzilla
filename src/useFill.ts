@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Paths } from './plot.ts';
 
-export type FillJob = { id: string; paths: Paths; scale: number; width: number };
+export type FillJob = { id: string; paths: Paths; scale: number; width: number; zigZag: boolean };
 type FillResult = { paths?: Paths; batches?: string[]; error?: string };
 type Entry = { job: FillJob; result: FillResult };
 
 export function sameFill(a: FillJob, b: FillJob) {
-  return a.id === b.id && a.paths === b.paths && a.scale === b.scale && Object.is(a.width, b.width);
+  return a.id === b.id && a.paths === b.paths && a.scale === b.scale && Object.is(a.width, b.width) && a.zigZag === b.zigZag;
 }
 
 export function useFill(jobs: readonly FillJob[]) {

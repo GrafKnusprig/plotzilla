@@ -7,7 +7,7 @@ export type StlEdgePath = [[number, number], [number, number]];
 type Point = [number, number, number];
 type Edge = { a: number; b: number; normal: Point; coplanar: boolean; count: number; opposite: number; secondOpposite: number; alignment: number };
 
-export function rasterizeStlDepth(mesh: Mesh, view: StlEdgeView, forEdges = false) {
+export function rasterizeStlDepth(mesh: Mesh, view: StlEdgeView, forEdges = false, shader = forEdges ? 'Grease pencil' : '3D line art') {
   const { yaw, pitch, zoom, x, y, width, height } = view;
   if (![yaw, pitch, zoom, x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0 || zoom <= 0) throw new Error('Invalid STL edge view.');
   if (mesh.vertices.length % 9) throw new Error('Invalid STL triangles.');
@@ -70,7 +70,7 @@ export function rasterizeStlDepth(mesh: Mesh, view: StlEdgeView, forEdges = fals
     const minY = Math.max(0, Math.floor(Math.min(ay, by, cy))), maxY = Math.min(gh - 1, Math.floor(Math.max(ay, by, cy)));
     // shortcut: bound overlapping-triangle rasterization, upgrade to accelerated hidden-line removal for larger workloads.
     rasterWork += Math.max(0, maxX - minX + 1) * Math.max(0, maxY - minY + 1);
-    if (rasterWork > 30_000_000) throw new Error(`Model is too complex for ${forEdges ? 'Grease pencil' : '3D line art'} at this view.`);
+    if (rasterWork > 30_000_000) throw new Error(`Model is too complex for ${shader} at this view.`);
     for (let py = minY; py <= maxY; py++) for (let px = minX; px <= maxX; px++) {
       const dx = px + .5 - ax, dy = py + .5 - ay;
       const u = (dx * (cy - ay) - dy * (cx - ax)) / area, v = ((bx - ax) * dy - (by - ay) * dx) / area;
@@ -82,7 +82,7 @@ export function rasterizeStlDepth(mesh: Mesh, view: StlEdgeView, forEdges = fals
     }
   }
 
-  return { scale, gw, gh, depths, slopesX, slopesY, points, edges };
+  return { factor, scale, gw, gh, depths, slopesX, slopesY, points, edges };
 }
 
 // Returns viewport-clipped pixel paths, with the origin at the top left.
