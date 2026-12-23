@@ -12,6 +12,9 @@ test('line art clips horizontal background strokes without changing the model sh
   assert.equal(flat.length, 20);
   assert.deepEqual(flat[0], [[0, 10], [600, 10]]);
   assert.deepEqual(flat[1], [[0, 30], [600, 30]]);
+  const enlarged = projectStlLineArt(empty, view, options, .15, 2);
+  assert.equal(enlarged.length, 40);
+  assert.equal((enlarged[1][0][1] - enlarged[0][0][1]) * 2 / 10, options.distance);
   const wrapped = projectStlLineArt(triangle, view, options, .3);
   const model = projectStlLineArt(triangle, view, { ...options, background: false }, .3);
   assert.deepEqual(wrapped.slice(0, model.length), model);

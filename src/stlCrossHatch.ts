@@ -8,7 +8,7 @@ export const defaultCrossHatch = { hatch: effectOptions({ spacing: 1 }), intensi
 export const maxHatchIntensity = 200;
 export type CrossHatch = typeof defaultCrossHatch;
 
-export function projectStlCrossHatch(mesh: Mesh, view: StlEdgeView, options: CrossHatch): Paths {
+export function projectStlCrossHatch(mesh: Mesh, view: StlEdgeView, options: CrossHatch, artworkScale = 1): Paths {
   const grid = rasterizeStlDepth(mesh, view, false, 'Cross hatch');
   const { depths, slopesX, slopesY, factor, scale, gw, gh } = grid;
   const gray = new Float32Array(depths.length);
@@ -21,7 +21,8 @@ export function projectStlCrossHatch(mesh: Mesh, view: StlEdgeView, options: Cro
   }
   const pixelsPerMm = 10;
   const halfW = view.width / 2, halfH = view.height / 2;
-  const paths = hatchPaths(halfW / pixelsPerMm, halfH / pixelsPerMm, .5 / (scale * pixelsPerMm), options.hatch, (x, y, threshold, first) => {
+  const hatch = { ...options.hatch, spacing: options.hatch.spacing / artworkScale, dash: options.hatch.dash / artworkScale, gap: options.hatch.gap / artworkScale };
+  const paths = hatchPaths(halfW / pixelsPerMm, halfH / pixelsPerMm, .5 / (scale * pixelsPerMm), hatch, (x, y, threshold, first) => {
     const col = Math.max(0, Math.min(gw - 1, Math.floor((halfW + x * pixelsPerMm) * scale)));
     const row = Math.max(0, Math.min(gh - 1, Math.floor((halfH - y * pixelsPerMm) * scale)));
     const i = row * gw + col;

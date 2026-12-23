@@ -4,7 +4,7 @@ import { rasterizeStlDepth, type StlEdgeView } from './stlEdges.ts';
 import { simplify } from './stlSimplify.ts';
 
 export const lineArtControls = {
-  distance: { label: 'Line distance', min: .2, max: 5, step: .05 },
+  distance: { label: 'Line distance', min: .2, max: 10, step: .05 },
   noise: { label: 'Noise', min: 0, max: 100, step: 1 },
   weight: { label: 'Weight', min: 0, max: 4, step: 1 },
   strength: { label: 'Strength', min: 0, max: 200, step: 1 },
@@ -64,8 +64,8 @@ export function traceSilhouette({ depths, gw, gh, scale }: ReturnType<typeof ras
   return paths;
 }
 
-// Options and pen width are in artwork mm; the result is in viewport pixels.
-export function projectStlLineArt(mesh: Mesh, view: StlEdgeView, options: LineArt, penWidth: number): Paths {
+// Distance is in plot mm, pen width is already scale-adjusted, and output is in viewport pixels.
+export function projectStlLineArt(mesh: Mesh, view: StlEdgeView, options: LineArt, penWidth: number, artworkScale = 1): Paths {
   const grid = rasterizeStlDepth(mesh, view);
   const { depths, gw, gh, scale } = grid;
   const relief = new Float32Array(depths.length);
@@ -91,7 +91,7 @@ export function projectStlLineArt(mesh: Mesh, view: StlEdgeView, options: LineAr
 
   const paths: Point[][] = [], background: Point[][] = [];
   const pixelsPerMm = 10;
-  const distance = options.distance * pixelsPerMm, noise = options.noise / 100;
+  const distance = options.distance * pixelsPerMm / artworkScale, noise = options.noise / 100;
   const gap = (row: number) => distance * (1 + noise * (.1 + 2.7 * random(row * 2 + 1) ** 2 - 1));
   const step = Number.isFinite(penWidth) ? penWidth * pixelsPerMm / 2 : 0;
   const last = view.height + Math.max(...relief.subarray((gh - 1) * gw)) / scale;
@@ -112,8 +112,11 @@ export function projectStlLineArt(mesh: Mesh, view: StlEdgeView, options: LineAr
     return (lo + .5 + (level - mapped(lo)) / (mapped(hi) - mapped(lo))) / scale;
   };
 
+  let samples = 0;
   for (let row = 0, center = gap(0) / 2; center <= last; center += gap(++row)) {
     const extra = step > 0 ? Math.round(options.weight * (1 + (random(row * 2 + 2) * 2 - 1) * noise)) : 0;
+    samples += gw * (1 + extra);
+    if (samples > 16_000_000) throw new Error('3D line art is too dense. Increase line distance or reduce artwork size.');
     const contour = Array.from({ length: gw }, (_, x) => contourY(center, x));
     for (let pass = 0; pass <= extra; pass++) {
       const offset = (pass - extra / 2) * step;

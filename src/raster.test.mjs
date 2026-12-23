@@ -125,7 +125,7 @@ test('all effects leave white paper blank', () => {
 test('threshold fill uses machine line thickness or a spacing override at any scale', () => {
   const image = solid(2, 2, 0);
   image.gray[1] = image.gray[3] = 255;
-  for (const [scale, override, distance] of [[1, 0, 2], [2, 0, 2], [2, 3, 3]]) {
+  for (const [scale, override, distance] of [[1, 0, 2], [2, 0, 2], [2, 3, 3], [2, 20, 10]]) {
     const paths = rasterPaths(image, 'Threshold', 128, { thresholdSpacing: override }, { lineThickness: 2, scale });
     assert.equal(paths.length, Math.ceil(70 * scale / distance));
     assert.ok(paths.every(([[a], [b]]) => a === -35 && Math.abs(b * scale) <= 1 + 1e-10));
@@ -152,7 +152,7 @@ test('both dithers turn middle gray into half coverage without mutating the imag
   for (const effect of ['Bayer dither', 'Floyd–Steinberg dither']) {
     const paths = rasterPaths(image, effect);
     const length = paths.reduce((sum, [[a], [b]]) => sum + b - a, 0);
-    assert.equal(length, 8 * 70 / 4, effect);
+    assert.ok(Math.abs(length / (120 * 70) - .5) < .02, effect);
   }
   assert.ok(image.gray.every(value => value === 128));
 });
@@ -160,22 +160,28 @@ test('both dithers turn middle gray into half coverage without mutating the imag
 test('Floyd–Steinberg darkness changes midtone coverage but preserves black and white', () => {
   const effect = 'Floyd–Steinberg dither';
   const image = solid(32, 32, 128);
-  const coverage = cutoff => rasterPaths(image, effect, cutoff).reduce((sum, [[a], [b]]) => sum + b - a, 0) / (32 * 70);
+  const coverage = cutoff => rasterPaths(image, effect, cutoff).reduce((sum, [[a], [b]]) => sum + b - a, 0) / (120 * 70);
   assert.ok(coverage(75) < .35);
   assert.ok(coverage(225) > .65);
   for (const cutoff of [1, 150, 254]) {
     assert.deepEqual(rasterPaths(solid(4, 4, 255), effect, cutoff), []);
-    assert.equal(rasterPaths(solid(4, 4, 0), effect, cutoff).length, 4);
+    assert.equal(rasterPaths(solid(4, 4, 0), effect, cutoff).length, 120);
   }
 });
 
-test('dither density changes row spacing without changing artwork width', () => {
-  const image = solid(4, 4, 0);
+test('dither spacing and mark lengths are fixed in plot mm at any scale or resolution', () => {
   for (const effect of ['Bayer dither', 'Floyd–Steinberg dither']) {
-    for (const [density, rows] of [[50, 2], [100, 4], [200, 8], [300, 12], [500, 20]]) {
-      const paths = rasterPaths(image, effect, 150, { density });
-      assert.equal(paths.length, rows, effect);
+    for (const [scale, resolution, density] of [[.63, 4, 50], [1, 120, 100], [1.73, 7, 200]]) {
+      const image = solid(resolution, resolution, 0);
+      const cell = 70 / (120 * density / 100);
+      const paths = rasterPaths(image, effect, 150, { density }, { scale });
+      assert.equal(paths.length, Math.ceil(70 * scale / cell - 1e-9), effect);
       assert.ok(paths.every(([[a], [b]]) => a === -35 && b === 35));
+      assert.ok(Math.abs((paths[0][0][1] - paths[1][0][1]) * scale - cell) < 1e-10);
+      const marks = rasterPaths(image, effect, 150, { density, mark: 50 }, { scale });
+      const [[a], [b]] = marks[1];
+      assert.ok(Math.abs((b - a) * scale - cell / 2) < 1e-10);
+      assert.ok(Math.abs((marks[2][0][0] - a) * scale - cell) < 1e-10);
     }
   }
 });
@@ -199,14 +205,14 @@ test('line art connects silhouette segments into a closed contour', () => {
 });
 
 test('cross hatch adds the perpendicular layer only in shadows', () => {
-  const options = { spacing: 25 };
+  const options = { spacing: 10 };
   const mid = rasterPaths(solid(8, 8, 150), 'Cross hatch', 150, options);
-  assert.equal(mid.length, 3);
+  assert.equal(mid.length, 7);
   assert.ok(mid.every(([[, a], [, b]]) => a === b));
   const dark = rasterPaths(solid(8, 8, 80), 'Cross hatch', 150, options);
-  assert.deepEqual(dark.slice(0, 3), mid);
-  assert.equal(dark.length, 6);
-  assert.ok(dark.slice(3).every(([[a], [b]]) => Math.abs(a - b) < 1e-9));
+  assert.deepEqual(dark.slice(0, 7), mid);
+  assert.equal(dark.length, 14);
+  assert.ok(dark.slice(7).every(([[a], [b]]) => Math.abs(a - b) < 1e-9));
 });
 
 test('cross hatch reset spaces the enabled layers and repeat presses rotate the preset', () => {
@@ -227,8 +233,8 @@ test('cross hatch reset spaces the enabled layers and repeat presses rotate the 
 test('cross hatch supports four directions with independent layer thresholds', () => {
   const directions = (gray, options) => [...new Set(rasterPaths(solid(8, 8, gray), 'Cross hatch', 150, options)
     .map(([[ax, ay], [bx, by]]) => Math.round(Math.atan2(by - ay, bx - ax) * 180 / Math.PI)))];
-  const options = { spacing: 25, thirdLayer: 1, fourthLayer: 1 };
-  assert.deepEqual(directions(0, { spacing: 25 }), [0, 90]);
+  const options = { spacing: 10, thirdLayer: 1, fourthLayer: 1 };
+  assert.deepEqual(directions(0, { spacing: 10 }), [0, 90]);
   assert.deepEqual(directions(0, options), [0, 90, 45, 135]);
   assert.deepEqual(directions(70, options), [0, 90, 45]);
   assert.deepEqual(directions(0, { ...options, thirdLayer: 0 }), [0, 90, 135]);
@@ -237,13 +243,17 @@ test('cross hatch supports four directions with independent layer thresholds', (
 });
 
 test('cross hatch line spacing can go down to 0.1 mm', () => {
-  const paths = rasterPaths(solid(8, 8, 0), 'Cross hatch', 150, { spacing: .1, cross: 0 });
-  assert.ok(Math.abs(paths[1][0][1] - paths[0][0][1] - .1) < 1e-10);
+  for (const scale of [.7, 1, 2]) {
+    const paths = rasterPaths(solid(8, 8, 0), 'Cross hatch', 150, { spacing: .1, cross: 0 }, { scale });
+    assert.ok(Math.abs((paths[1][0][1] - paths[0][0][1]) * scale - .1) < 1e-10);
+  }
   assert.equal(effectOptions({ spacing: .05 }).spacing, .1);
+  assert.equal(effectOptions({ spacing: 35 }).spacing, 10);
+  assert.equal(effectOptions({ density: 500 }).density, 200);
 });
 
 test('hatch angle, spacing, dash and gap change the plotted geometry', () => {
-  const options = { spacing: 35, angle: 45, cross: 0, dash: 10, gap: 5 };
+  const options = { spacing: 10, angle: 45, cross: 0, dash: 10, gap: 5 };
   const paths = rasterPaths(solid(8, 8, 0), 'Cross hatch', 150, options);
   assert.ok(paths.length > 3);
   for (const [[ax, ay], [bx, by]] of paths) {
@@ -257,5 +267,5 @@ test('shorter dither marks reduce ink coverage', () => {
   const image = solid(4, 4, 128);
   const paths = rasterPaths(image, 'Bayer dither', 150, { mark: 50 });
   const length = paths.reduce((sum, [[a], [b]]) => sum + b - a, 0);
-  assert.equal(length, 4 * 70 / 4);
+  assert.ok(Math.abs(length - 120 * 70 / 4) < 1e-8);
 });

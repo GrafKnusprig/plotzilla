@@ -31,7 +31,7 @@ type Artwork = { id: string; name: string; paths: Paths; text?: string; alignmen
 const isSvgArtwork = (item: Artwork) => !!(item.importedSvg || item.traced);
 // Threshold paths depend on the machine width and the current artwork scale.
 const bitmapPaths = (raster: Raster, effect: Effect, cutoff?: number, options?: EffectOptions): Paths =>
-  effect === 'Threshold' ? [] : rasterPaths(raster, effect, cutoff, options);
+  effect === 'Line art' ? rasterPaths(raster, effect, cutoff, options) : [];
 const maxStlSimplify = 5;
 const rosettePaths = transform(sample, -50, -50, 1, 0);
 const anchors = ['First stroke', 'Bottom left', 'Bottom right', 'Top left', 'Top right', 'Center', 'Pick on preview'] as const;
@@ -268,7 +268,8 @@ function App() {
     const crossHatch = item.stlShader === 'Cross hatch' ? item.stlCrossHatch ?? defaultCrossHatch : undefined;
     const tolerance = lineArt || crossHatch ? 0 : item.stlSimplify ?? 0;
     const penWidth = tolerance > 0 || (lineArt && lineArt.weight > 0) ? lineThickness / item.scale : 0;
-    return { id: item.id, file: item.originalFile!, view, tolerance, penWidth, lineArt, crossHatch, key: JSON.stringify([view, tolerance, penWidth, lineArt, crossHatch]) };
+    const scale = lineArt || crossHatch ? item.scale : 1;
+    return { id: item.id, file: item.originalFile!, view, tolerance, penWidth, lineArt, crossHatch, scale, key: JSON.stringify([view, tolerance, penWidth, lineArt, crossHatch, scale]) };
   }), [art, lineThickness]);
   const stl = useStlProjection(stlJobs);
   const stlPending = stlJobs.some(job => stl.results.get(job.id)?.key !== job.key);
@@ -286,11 +287,13 @@ function App() {
     const edges = stlResult?.key === stlJob?.key ? stlResult?.paths : undefined;
     let paths = item.is3d ? edges ?? [] : isSvgArtwork(item) ? smoothPaths(item.paths, item.smoothing ?? 0) : item.paths;
     let rasterError: string | undefined;
-    if (item.raster && !item.traced && item.effect === 'Threshold') {
+    if (item.raster && !item.traced && item.effect && item.effect !== 'Line art') {
+      const raster = item.nativeRaster ?? (item.effect === 'Threshold' ? item.thresholdRaster : undefined) ?? item.raster;
       try {
-        paths = rasterPaths(item.nativeRaster ?? item.thresholdRaster ?? item.raster, item.effect, item.cutoff, item.options, { lineThickness, scale: item.scale });
+        paths = rasterPaths(raster, item.effect, item.cutoff, item.options, { lineThickness, scale: item.scale });
       } catch (error) {
-        rasterError = error instanceof Error ? error.message : 'Could not generate threshold lines.';
+        paths = [];
+        rasterError = error instanceof Error ? error.message : 'Could not generate image effect.';
       }
     }
     if (item.text !== undefined) {
@@ -1279,15 +1282,18 @@ function App() {
           {active.effect !== 'Cross hatch' && <label className="offsets">{active.effect?.includes('dither') ? 'Dither darkness' : 'Brightness cutoff'}: {active.cutoff}
             <input type="range" min={1} max={254} value={active.cutoff} onChange={event => applyEffect(active.effect!, event.currentTarget.valueAsNumber)} />
           </label>}
-          {active.effect === 'Threshold' && <>
-            <div className="offsets">{effectSlider('pixelate', 'Pixelate')}</div>
-
-            <label className="offsets">Line spacing (mm): {active.options?.thresholdSpacing || lineThickness}
-              <input type="range" min={minPenWidth} max={maxPenWidth} step="0.1" value={active.options?.thresholdSpacing || lineThickness} onChange={event => updateOption('thresholdSpacing', event.currentTarget.valueAsNumber)} />
-            </label>
-            {active.options?.thresholdSpacing ? <button type="button" className="secondary offsets" onClick={() => updateOption('thresholdSpacing', 0)}>Match machine line thickness</button>
-              : <p className="hint">Spacing follows the machine line thickness until adjusted.</p>}
-          </>}
+          {active.effect === 'Threshold' && (() => {
+            const maxSpacing = effectLimits.thresholdSpacing[2];
+            const spacing = active.options?.thresholdSpacing || Math.min(lineThickness, maxSpacing);
+            return <>
+              <div className="offsets">{effectSlider('pixelate', 'Pixelate')}</div>
+              <label className="offsets">Line spacing (mm): {spacing}
+                <input type="range" min={minPenWidth} max={maxSpacing} step="0.1" value={spacing} onChange={event => updateOption('thresholdSpacing', event.currentTarget.valueAsNumber)} />
+              </label>
+              {active.options?.thresholdSpacing ? <button type="button" className="secondary offsets" onClick={() => updateOption('thresholdSpacing', 0)}>Match machine line thickness</button>
+                : <p className="hint">Spacing follows the machine line thickness up to {maxSpacing} mm until adjusted.</p>}
+            </>;
+          })()}
           {active.effect?.includes('dither') && <div className="fields offsets">
             {effectSlider('density', 'Density (%)')}
             {effectSlider('mark', 'Mark length (%)')}

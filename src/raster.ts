@@ -2,6 +2,7 @@ import type { Paths, Point } from './plot.ts';
 
 export type Raster = { width: number; height: number; gray: Float32Array };
 export const defaultPenWidth = .5;
+const rasterSizeMm = 70, ditherCellsAt100 = 120;
 export const minPenWidth = .1, maxPenWidth = 40;
 export const validPenWidth = (width: number) => Number.isFinite(width) && width >= minPenWidth && width <= maxPenWidth;
 export const effects = ['Threshold', 'Bayer dither', 'Floyd–Steinberg dither', 'Line art', 'Cross hatch'] as const;
@@ -17,12 +18,12 @@ export const hatchLayers = [
 
 // Each tuple is [default, minimum, maximum]. Keep sampling and export sizes bounded.
 export const effectLimits = {
-  angle: [defaultHatchAngles[0], -180, 180], crossAngle: [defaultHatchAngles[1], 0, 180], spacing: [2.4, .1, 35],
+  angle: [defaultHatchAngles[0], -180, 180], crossAngle: [defaultHatchAngles[1], 0, 180], spacing: [2.4, .1, 10],
   thirdAngle: [defaultHatchAngles[2], 0, 180], fourthAngle: [defaultHatchAngles[3], 0, 180],
   firstLayer: [1, 0, 1], thirdLayer: [0, 0, 1], fourthLayer: [0, 0, 1], thirdCutoff: [85, 1, 254], fourthCutoff: [55, 1, 254],
   hatchCutoff: [185, 1, 254], crossCutoff: [120, 1, 254], dash: [0, 0, 70],
   gap: [1, .25, 35], mark: [100, 10, 100], cross: [1, 0, 1],
-  thresholdSpacing: [0, 0, maxPenWidth], pixelate: [0, 0, 100], density: [100, 10, 500], secondContour: [0, 0, 1], secondCutoff: [90, 1, 254],
+  thresholdSpacing: [0, 0, 10], pixelate: [0, 0, 100], density: [100, 10, 200], secondContour: [0, 0, 1], secondCutoff: [90, 1, 254],
 } as const;
 export type EffectOptions = { [K in keyof typeof effectLimits]: number };
 
@@ -77,8 +78,8 @@ export async function importRaster(file: File, resolution = 120): Promise<Raster
 export async function importBitmapRasters(file: File) {
   const bitmap = await createImageBitmap(file);
   try {
-    const raster = readRaster(bitmap, 120);
-    // Keep detail for pen-width sampling without changing the existing dither grid.
+    const raster = readRaster(bitmap, ditherCellsAt100);
+    // Keep detail for pen-width sampling.
     const resolution = Math.min(2048, Math.max(bitmap.width, bitmap.height));
     return { raster, thresholdRaster: resolution === 120 ? raster : readRaster(bitmap, resolution) };
   } finally { bitmap.close(); }
@@ -103,10 +104,13 @@ export function sampleRaster({ width, height, gray }: Raster, x: number, y: numb
 
 export function hatchPaths(halfW: number, halfH: number, sampleStep: number, config: EffectOptions, marked: (x: number, y: number, threshold: number, first: boolean) => boolean): Paths {
   const paths: Point[][] = [];
+  let samples = 0;
+  const tooDense = () => new Error('Cross hatch is too dense. Increase line spacing or reduce artwork size.');
   function hatch(angle: number, threshold: number, first: boolean) {
     const radians = angle * Math.PI / 180;
     const dx = Math.cos(radians), dy = Math.sin(radians);
     const extent = Math.floor((halfW * Math.abs(dy) + halfH * Math.abs(dx)) / config.spacing);
+    if (!Number.isFinite(extent) || extent > 100_000) throw tooDense();
     for (let index = -extent; index <= extent; index++) {
       const offset = index * config.spacing, ox = -dy * offset, oy = dx * offset;
       let lo = -Infinity, hi = Infinity;
@@ -120,7 +124,11 @@ export function hatchPaths(halfW: number, halfH: number, sampleStep: number, con
       }
       if (!(hi > lo)) continue;
       const at = (t: number): Point => [ox + dx * t, oy + dy * t];
-      const emit = (a: number, b: number) => { if (b - a >= .001) paths.push([at(a), at(b)]); };
+      const emit = (a: number, b: number) => {
+        if (b - a < .001) return;
+        if (paths.length >= 100_000) throw tooDense();
+        paths.push([at(a), at(b)]);
+      };
       function stroke(a: number, b: number) {
         if (!config.dash) return emit(a, b);
         const period = config.dash + config.gap;
@@ -129,6 +137,8 @@ export function hatchPaths(halfW: number, halfH: number, sampleStep: number, con
         }
       }
       const count = Math.ceil((hi - lo) / sampleStep);
+      samples += count;
+      if (samples > 16_000_000) throw tooDense();
       const step = (hi - lo) / count;
       let start: number | undefined;
       for (let i = 0; i < count; i++) {
@@ -154,7 +164,7 @@ export function hatchPaths(halfW: number, halfH: number, sampleStep: number, con
 export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cutoff = 150, options?: Partial<EffectOptions>, { lineThickness = defaultPenWidth, scale = 1 } = {}): Paths {
   const config = effectOptions(options);
   const paths: Point[][] = [];
-  const mm = 70 / Math.max(width, height);
+  const mm = rasterSizeMm / Math.max(width, height);
   const point = (x: number, y: number): Point => [(x - width / 2) * mm, (height / 2 - y) * mm];
   const runs = (rows: number, cols: number, marked: (x: number, y: number) => boolean, at: (x: number, y: number) => Point, mark = 100) => {
     for (let y = 0; y < rows; y++) {
@@ -224,13 +234,14 @@ export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cut
     if (config.secondContour >= .5 && config.secondCutoff !== cutoff) contour(config.secondCutoff);
   } else if (effect === 'Cross hatch') {
     const halfW = width * mm / 2, halfH = height * mm / 2;
-    return hatchPaths(halfW, halfH, mm / 2, config, (x, y, threshold) => {
+    const hatch = { ...config, spacing: config.spacing / scale, dash: config.dash / scale, gap: config.gap / scale };
+    return hatchPaths(halfW, halfH, mm / 2, hatch, (x, y, threshold) => {
       const col = Math.min(width - 1, Math.max(0, Math.floor((x + halfW) / mm)));
       const row = Math.min(height - 1, Math.max(0, Math.floor((halfH - y) / mm)));
       return pixel(col, row) < threshold;
     });
   } else if (effect === 'Threshold') {
-    const step = Math.max(minPenWidth, config.thresholdSpacing || lineThickness) / scale / mm;
+    const step = Math.max(minPenWidth, config.thresholdSpacing || Math.min(lineThickness, effectLimits.thresholdSpacing[2])) / scale / mm;
     const cell = lineThickness * (1 + config.pixelate / 10) / scale / mm;
     const rows = Math.max(1, Math.ceil(height / step - 1e-9));
     const cols = Math.max(1, Math.ceil(width / cell - 1e-9));
@@ -257,13 +268,14 @@ export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cut
     }, at);
     if (paths.length > maxStrokes) throw tooDense();
   } else {
-    const cols = Math.max(1, Math.round(width * config.density / 100));
-    const rows = Math.max(1, Math.round(height * config.density / 100));
-    const at = (x: number, y: number) => point(x * width / cols, y * height / rows);
-    const sample = (x: number, y: number) => {
-      if (cols === width && rows === height) return pixel(x, y);
-      return sampleAt((x + .5) * width / cols, (y + .5) * height / rows);
-    };
+    const cell = rasterSizeMm / (ditherCellsAt100 * config.density / 100) / scale / mm;
+    const cols = Math.max(1, Math.ceil(width / cell - 1e-9));
+    const rows = Math.max(1, Math.ceil(height / cell - 1e-9));
+    if (!(cell > 0) || cols * rows > 1_000_000) throw new Error('Dither grid is too dense. Lower density or reduce artwork size.');
+    const gridX = (x: number) => width / 2 + (x - cols / 2) * cell;
+    const gridY = (y: number) => height / 2 + (y - rows / 2) * cell;
+    const at = (x: number, y: number) => point(Math.max(0, Math.min(width, gridX(x))), gridY(y));
+    const sample = (x: number, y: number) => sampleAt(gridX(x + .5), gridY(y + .5));
     if (effect === 'Floyd–Steinberg dither') {
       // Error diffusion preserves average tone, so adjust the input rather than the quantization cutoff.
       const gamma = 2 ** ((cutoff - 150) / 75);

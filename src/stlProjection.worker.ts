@@ -23,8 +23,8 @@ self.onmessage = async (event: MessageEvent<{ job?: StlProjectionJob; active: st
       parsed = { vertices: mesh.vertices.slice(), normals: mesh.normals.slice() };
     }
     const view = { ...job.view, width: 600, height: 400 };
-    const pixels = job.crossHatch ? projectStlCrossHatch(mesh, view, job.crossHatch)
-      : job.lineArt ? projectStlLineArt(mesh, view, job.lineArt, job.penWidth)
+    const pixels = job.crossHatch ? projectStlCrossHatch(mesh, view, job.crossHatch, job.scale)
+      : job.lineArt ? projectStlLineArt(mesh, view, job.lineArt, job.penWidth, job.scale)
       : projectStlEdges(mesh, view, job.tolerance * Math.PI / 15);
     const projected = pixels.map(path => path.map(([x, y]): [number, number] => [(x - 300) * .1, (200 - y) * .1]));
     const paths = job.lineArt || job.crossHatch ? projected : reduceStlInk(simplifyStlPaths(projected, job.tolerance), job.penWidth);

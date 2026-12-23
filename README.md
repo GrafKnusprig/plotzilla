@@ -120,7 +120,7 @@ Version ranges show the first release with each feature and whether it is still 
 ### 3D line art (v1.1.0 - latest)
 
 - `3D line art` is the default for new STL imports. It bends strokes over the visible contours; when enabled, straight background strokes are clipped at the silhouette.
-- `Line distance` sets the spacing in millimeters at 100% artwork scale.
+- `Line distance` sets the base spacing up to 10 mm on the plot, independent of artwork scale.
 - `Noise` varies the gaps between lines and, above ×1 `Weight`, the number of passes per line.
 - `Weight` sets the number of passes at zero noise; ×1 is a single pass, and extra passes are spaced half a pen width apart.
 - `Strength` controls how far lines bend over the model; 0% keeps them straight.
@@ -130,7 +130,7 @@ Version ranges show the first release with each feature and whether it is still 
 ### Cross hatch (v1.1.0 - latest)
 
 - `Cross hatch` draws up to four layers of angled strokes over the darker parts of the visible STL surface.
-- `Light intensity` adjusts the camera-relative directional light; `Line spacing (mm)` sets the hatch spacing at 100% artwork scale.
+- `Light intensity` adjusts the camera-relative directional light; `Line spacing (mm)` sets the hatch spacing up to 10 mm on the plot, independent of artwork scale.
 - `Line angle (°)` rotates the hatch pattern. Each optional layer has an `Enabled` toggle and a `Relative angle (°)`; each layer has its own `Brightness cutoff`.
 - `Reset or rotate hatch angles` restores the preset for enabled layers; each subsequent press rotates the pattern by 15° until a layer or angle is changed.
 - `Show silhouette` outlines the model and its visible openings and is on by default. `Show background` extends the first hatch direction behind the model and is off by default.
@@ -160,7 +160,7 @@ Version ranges show the first release with each feature and whether it is still 
 ### Line art (v1.0.0 - latest)
 
 - Fills dark bitmap areas with horizontal pen strokes.
-- `Brightness cutoff`, `Pixelate`, and `Line spacing (mm)` control the result; spacing can follow machine line thickness.
+- `Brightness cutoff`, `Pixelate`, and `Line spacing (mm)` control the result; spacing is capped at 10 mm and can follow machine line thickness up to that cap.
 
 ### Outline (v1.0.0 - latest)
 
@@ -170,17 +170,17 @@ Version ranges show the first release with each feature and whether it is still 
 ### Bayer dither (v1.0.0 - latest)
 
 - Uses an ordered grid of short marks to reproduce light and dark tones.
-- `Dither darkness`, `Density (%)`, and `Mark length (%)` control the marks.
+- `Dither darkness`, `Density (%)`, and `Mark length (%)` control the marks. Density tops out at 200%; at 100%, grid cells are 70/120 mm wide on the plot, regardless of artwork size or image resolution.
 
 ### Floyd–Steinberg dither (v1.0.0 - latest)
 
 - Spreads brightness error to nearby pixels for less visibly repeating marks.
-- `Dither darkness`, `Density (%)`, and `Mark length (%)` control the result.
+- `Dither darkness`, `Density (%)`, and `Mark length (%)` control the marks. Density tops out at 200%; at 100%, grid cells are 70/120 mm wide on the plot, regardless of artwork size or image resolution.
 
 ### Cross hatch (v1.0.0 - latest)
 
 - Draws layered lines at different angles to shade dark regions.
-- `Line spacing (mm)` and `Dash length (mm)` apply to all layers; `Dash gap (mm)` appears when dashes are enabled. Toggle layers and adjust each one's angle and brightness cutoff; at least one layer stays enabled.
+- `Line spacing (mm)`, `Dash length (mm)`, and `Dash gap (mm)` are fixed plot distances across all layers. Spacing tops out at 10 mm. `Dash gap (mm)` appears when dashes are enabled. Toggle layers and adjust their angles and brightness cutoffs; at least one layer stays enabled.
 - `Reset or rotate hatch angles` restores the preset and rotates it on subsequent presses.
 
 ## SVG conversion and editing

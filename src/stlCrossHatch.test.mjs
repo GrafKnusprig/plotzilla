@@ -30,4 +30,7 @@ test('cross hatch can outline a lit face or hatch only behind it', () => {
   assert.equal(center.length, 2);
   assert.ok(center[0][1][0] < 300 && center[1][0][0] > 300);
   assert.ok(background.every(([[, y], [, endY]]) => y === endY));
+  const enlarged = projectStlCrossHatch(mesh(), view, { ...options, background: true }, 2);
+  assert.equal(enlarged.length, 81);
+  assert.equal(Math.abs(enlarged[1][0][1] - enlarged[0][0][1]) * 2 / 10, options.hatch.spacing);
 });
