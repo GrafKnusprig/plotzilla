@@ -5,7 +5,7 @@ import { defaultCrossHatch, projectStlCrossHatch } from './stlCrossHatch.ts';
 const view = { yaw: 0, pitch: 0, zoom: 1, x: 0, y: 0, width: 600, height: 400 };
 const face = [-.4, .25, -.4, .4, .25, -.4, 0, .25, .4];
 const mesh = (...vertices) => ({ vertices: new Float32Array(vertices) });
-const options = { ...defaultCrossHatch, silhouette: false, hatch: { ...defaultCrossHatch.hatch, thirdLayer: 1, fourthLayer: 1 } };
+const options = { ...defaultCrossHatch, silhouette: false };
 
 test('cross hatch uses camera-space shading and ignores occluded faces', () => {
   const front = mesh(...face);

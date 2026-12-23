@@ -11,7 +11,7 @@ h1.eyebrow, h2.eyebrow { margin: .25rem 0 .65rem; letter-spacing: .13em; }
 main { padding: .75rem; display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 28vw, 430px); gap: .75rem; min-height: 0; }
 .workspace, aside { min-width: 0; background: var(--panel); border: 1px solid var(--border); border-radius: .85rem; padding: .85rem; }
 .workspace, aside { display: flex; flex-direction: column; }
-.setup-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .25rem; min-inline-size: 0; border: 0; padding: .25rem; margin: 0; background: var(--well); border-radius: .55rem; }
+.setup-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem; min-inline-size: 0; border: 0; padding: .25rem; margin: 0; background: var(--well); border-radius: .55rem; }
 .setup-nav label { position: relative; display: block; text-align: center; cursor: pointer; }
 .sr-only, .setup-nav input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .setup-nav span { display: block; padding: .5rem .15rem; border-radius: .35rem; }
@@ -51,6 +51,7 @@ footer, .hint, label { color: var(--muted); font-size: .82rem; }
 footer { margin-top: 1rem; }
 label { display: grid; gap: .35rem; }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
+
 .check { display: flex; align-items: center; gap: .5rem; margin: .7rem 0; }
 input, select, button, textarea { font: inherit; }
 input[type=checkbox] { accent-color: var(--accent); margin: 0; }

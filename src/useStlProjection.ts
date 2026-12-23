@@ -4,9 +4,10 @@ import type { Mesh } from './stlMesh.ts';
 import type { StlView } from './StlViewer.tsx';
 
 import type { CrossHatch } from './stlCrossHatch.ts';
+import type { StlDither } from './stlDither.ts';
 import type { LineArt } from './stlLineArt.ts';
 
-export type StlProjectionJob = { id: string; file: File; view: StlView; tolerance: number; penWidth: number; scale: number; lineArt?: LineArt; crossHatch?: CrossHatch; key: string };
+export type StlProjectionJob = { id: string; file: File; view: StlView; tolerance: number; penWidth: number; scale: number; lineArt?: LineArt; crossHatch?: CrossHatch; dither?: StlDither; key: string };
 type Entry = { id: string; key: string; paths?: Paths; mesh?: Mesh; error?: string };
 
 export function useStlProjection(jobs: StlProjectionJob[]) {

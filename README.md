@@ -35,7 +35,7 @@ Version ranges show the first release with each feature and whether it is still 
 
 ### G-code flavors (v1.0.0 - latest)
 
-- `G-code flavor` selects Marlin, Klipper, RepRapFirmware, Grbl, or LinuxCNC commands independently of the bed preset.
+- Under `Machine` → `G-code generation`, `G-code flavor` selects Marlin, Klipper, RepRapFirmware, Grbl, or LinuxCNC commands independently of the bed preset.
 
 ### Pen offsets and reach (v1.0.0 - latest)
 
@@ -60,7 +60,7 @@ Version ranges show the first release with each feature and whether it is still 
 
 ### Remember last setup (v1.0.0 - latest)
 
-- The browser remembers machine settings, startup options, custom G-code, and defaults for new bitmap effects. Use a project ZIP to save artwork too.
+- The browser remembers only machine and G-code settings, including `Startup` options. Use a project ZIP to save artwork and its settings.
 
 ## Workspace
 
@@ -117,9 +117,9 @@ Version ranges show the first release with each feature and whether it is still 
 - Select `Grease pencil` under `Shader` to project visible object edges into 2D plot paths that update as the camera moves. Hidden-edge removal is approximate.
 - `Simplify` suppresses shallow interior mesh edges, trims overlapping portions of near-parallel strokes, and reconnects aligned stroke ends across small gaps before simplifying the remaining paths. It also uses `Line thickness (mm)` and artwork scale to remove strokes already covered by longer contours. The slider ranges from 0–5 mm at 100% artwork scale; 0 mm keeps the original projection.
 
-### 3D line art (v1.1.0 - latest)
+### line art (v1.1.0 - latest)
 
-- `3D line art` is the default for new STL imports. It bends strokes over the visible contours; when enabled, straight background strokes are clipped at the silhouette.
+- `line art` is the default for new STL imports. It bends strokes over the visible contours; when enabled, straight background strokes are clipped at the silhouette.
 - `Line distance` sets the base spacing up to 10 mm on the plot, independent of artwork scale.
 - `Noise` varies the gaps between lines and, above ×1 `Weight`, the number of passes per line.
 - `Weight` sets the number of passes at zero noise; ×1 is a single pass, and extra passes are spaced half a pen width apart.
@@ -131,9 +131,16 @@ Version ranges show the first release with each feature and whether it is still 
 
 - `Cross hatch` draws up to four layers of angled strokes over the darker parts of the visible STL surface.
 - `Light intensity` adjusts the camera-relative directional light; `Line spacing (mm)` sets the hatch spacing up to 10 mm on the plot, independent of artwork scale.
-- `Line angle (°)` rotates the hatch pattern. Each optional layer has an `Enabled` toggle and a `Relative angle (°)`; each layer has its own `Brightness cutoff`.
-- `Reset or rotate hatch angles` restores the preset for enabled layers; each subsequent press rotates the pattern by 15° until a layer or angle is changed.
-- `Show silhouette` outlines the model and its visible openings and is on by default. `Show background` extends the first hatch direction behind the model and is off by default.
+- `Layer 1` through `Layer 4` are on by default; at least one stays enabled. `Line angle (°)` rotates the hatch pattern, `Relative angle (°)` offsets layers 2–4, and each layer has its own `Brightness cutoff`.
+- Below the layer controls, `Reset or rotate hatch angles` restores the preset for enabled layers; each subsequent press rotates the pattern by 15° until a layer or angle is changed. `Reset brightness cutoffs` restores all layer cutoffs without changing the angles.
+- `Show silhouette` outlines the model and its visible openings and is on by default. `Show background` extends `Layer 1` behind the model when that layer is enabled, and is off by default.
+
+### Dither (v1.1.0 - latest)
+
+- `Dither` places marks on the visible STL surface based on camera-relative lighting.
+- `Algorithm`: `Bayer dither` uses a repeating grid to shade the surface. `Floyd–Steinberg dither` spreads rounding error to neighboring cells to preserve tone.
+- `Dither darkness`, `Density (%)`, and `Mark length (%)` match the image effect controls. Mark length defaults to 10%. At 100% density, grid cells are 70/120 mm wide on the plot, regardless of artwork scale.
+- `Light intensity` adjusts the directional light. `Show silhouette` outlines the model and its visible openings and is on by default.
 
 ## Text and handwriting
 
@@ -160,28 +167,23 @@ Version ranges show the first release with each feature and whether it is still 
 ### Line art (v1.0.0 - latest)
 
 - Fills dark bitmap areas with horizontal pen strokes.
-- `Brightness cutoff`, `Pixelate`, and `Line spacing (mm)` control the result; spacing is capped at 10 mm and can follow machine line thickness up to that cap.
+- `Brightness cutoff`, `Pixelate`, and `Line spacing (mm)` control the result. Spacing starts at the machine line thickness, capped at 10 mm.
 
 ### Outline (v1.0.0 - latest)
 
 - Traces the edges of dark regions as contour lines.
 - `Brightness cutoff` and optional `Second threshold` control which tonal edges appear.
 
-### Bayer dither (v1.0.0 - latest)
+### Dither (v1.0.0 - latest)
 
-- Uses an ordered grid of short marks to reproduce light and dark tones.
-- `Dither darkness`, `Density (%)`, and `Mark length (%)` control the marks. Density tops out at 200%; at 100%, grid cells are 70/120 mm wide on the plot, regardless of artwork size or image resolution.
-
-### Floyd–Steinberg dither (v1.0.0 - latest)
-
-- Spreads brightness error to nearby pixels for less visibly repeating marks.
-- `Dither darkness`, `Density (%)`, and `Mark length (%)` control the marks. Density tops out at 200%; at 100%, grid cells are 70/120 mm wide on the plot, regardless of artwork size or image resolution.
+- `Algorithm`: `Bayer dither` uses an ordered grid to reproduce light and dark tones. `Floyd–Steinberg dither` spreads brightness error to nearby cells for a less repetitive pattern.
+- `Dither darkness`, `Density (%)`, and `Mark length (%)` control the marks. Mark length defaults to 10%. Density tops out at 200%; at 100%, grid cells are 70/120 mm wide on the plot, regardless of artwork size or image resolution.
 
 ### Cross hatch (v1.0.0 - latest)
 
 - Draws layered lines at different angles to shade dark regions.
-- `Line spacing (mm)`, `Dash length (mm)`, and `Dash gap (mm)` are fixed plot distances across all layers. Spacing tops out at 10 mm. `Dash gap (mm)` appears when dashes are enabled. Toggle layers and adjust their angles and brightness cutoffs; at least one layer stays enabled.
-- `Reset or rotate hatch angles` restores the preset and rotates it on subsequent presses.
+- `Line spacing (mm)`, `Dash length (mm)`, and `Dash gap (mm)` are fixed plot distances across all layers. Spacing tops out at 10 mm. `Dash gap (mm)` appears when dashes are enabled. `Layer 1` through `Layer 4` are on by default. Adjust their angles and brightness cutoffs; at least one layer stays enabled.
+- Below the layer controls, `Reset or rotate hatch angles` restores the preset and rotates it on subsequent presses. `Reset brightness cutoffs` restores all layer cutoffs without changing the angles.
 
 ## SVG conversion and editing
 
@@ -194,9 +196,9 @@ Version ranges show the first release with each feature and whether it is still 
 - `Centerline` thins dark regions into strokes through their middle instead of outlining both sides.
 - `Clean up centerlines` enables `Cleanup intensity` to remove short branches and bridge small, aligned gaps.
 
-### Dithered trace (v1.0.0 - latest)
+### Dither trace (v1.0.0 - latest)
 
-- `Dithered` connects nearby Bayer dots into vector paths.
+- `Dither` connects nearby Bayer dots into vector paths.
 - `Darkness`, `Density (%)`, and `Merge distance (grid cells)` control the connections. Isolated dots are skipped.
 
 ### Faint-line recovery (v1.0.0 - latest)
@@ -217,16 +219,16 @@ Version ranges show the first release with each feature and whether it is still 
 
 ### Starting point and pause (v1.0.0 - latest)
 
-- `Starting point` uses the first stroke, a corner or center of the plot bounds, or `Pick on preview`. For the latter, pick a point or enter `Start X (mm)` and `Start Y (mm)`; use `Pick another point` to pick again.
+- Under `Machine` → `Startup`, `Starting point` uses the first stroke, a corner or center of the plot bounds, or `Pick on preview`. For the latter, pick a point or enter `Start X (mm)` and `Start Y (mm)`; use `Pick another point` to pick again.
 - `Pause before start` pauses after the pen reaches the start point with the pen lifted. Resume support depends on the controller.
 
 ### Custom start and end G-code (v1.0.0 - latest)
 
-- `Custom start G-code` runs before plotting; `Custom end G-code` runs after the final lift. Verify custom commands on your machine.
+- Under `Machine` → `Custom G-code`, `Custom start G-code` runs before plotting; `Custom end G-code` runs after the final lift. Verify custom commands on your machine.
 
 ### Travel path optimization (v1.0.0 - latest)
 
-- `Optimize travel paths` can reorder and reverse strokes to shorten pen-up travel. It leaves the drawn geometry unchanged.
+- Under `Machine` → `G-code generation`, `Optimize travel paths` can reorder and reverse strokes to shorten pen-up travel. It leaves the drawn geometry unchanged.
 
 ### G-code download (v1.0.0 - latest)
 
@@ -238,5 +240,5 @@ Version ranges show the first release with each feature and whether it is still 
 
 ### Plotzilla project ZIPs (v1.1.0 - latest)
 
-- `More download options` → `Download Plotzilla Project` saves a ZIP with original uploads, generated artwork, layout, and settings in a versioned `plotzilla.json`.
+- `More download options` → `Download Plotzilla Project` saves a ZIP with original uploads, generated artwork, layout, and settings in a versioned `plotzilla.json`. Shader, image effect, trace mode, and dither algorithm use stable IDs independent of their displayed names.
 - Import the ZIP through `Import artwork` or drag and drop. A confirmation dialog asks before replacing the current workspace. Supported browsers offer Save As when exporting.

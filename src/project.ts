@@ -3,6 +3,7 @@ import type { Paths } from './plot.ts';
 
 const limit = 128 * 1024 * 1024;
 const manifestName = 'plotzilla.json';
+const projectVersion = 2;
 const assetName = /^artwork\/\d+(?:\.[a-z0-9]{1,12})?$/i;
 
 export const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -21,7 +22,7 @@ export async function makeProject(setup: unknown, artwork: unknown[], originals:
     files[path] = [new Uint8Array(await file.arrayBuffer()), { level: 0 }];
     return { path, name: file.name, type: file.type };
   }));
-  const manifest = strToU8(JSON.stringify({ format: 'plotzilla', version: 1, setup, artwork, assets }));
+  const manifest = strToU8(JSON.stringify({ format: 'plotzilla', version: projectVersion, setup, artwork, assets }));
   if (originals.reduce((size, file) => size + (file?.size ?? 0), manifest.length) > limit) {
     throw new Error('Unpacked project exceeds 128 MB.');
   }
@@ -45,7 +46,7 @@ export async function readProject(file: Blob) {
   if (tooLarge) throw new Error('Unpacked project exceeds 128 MB.');
   if (!files[manifestName]) throw new Error('ZIP is missing plotzilla.json.');
   const manifest: unknown = JSON.parse(strFromU8(files[manifestName]));
-  if (!record(manifest) || manifest.format !== 'plotzilla' || manifest.version !== 1) throw new Error('Incompatible Plotzilla project version.');
+  if (!record(manifest) || manifest.format !== 'plotzilla' || manifest.version !== projectVersion) throw new Error('Incompatible Plotzilla project version.');
   if (!record(manifest.setup) || !record(manifest.setup.settings) || !Array.isArray(manifest.artwork) || !Array.isArray(manifest.assets) || manifest.assets.length !== manifest.artwork.length) {
     throw new Error('Invalid Plotzilla project manifest.');
   }

@@ -5,24 +5,26 @@ export const defaultPenWidth = .5;
 const rasterSizeMm = 70, ditherCellsAt100 = 120;
 export const minPenWidth = .1, maxPenWidth = 40;
 export const validPenWidth = (width: number) => Number.isFinite(width) && width >= minPenWidth && width <= maxPenWidth;
-export const effects = ['Threshold', 'Bayer dither', 'Floyd–Steinberg dither', 'Line art', 'Cross hatch'] as const;
-export type Effect = typeof effects[number];
+export const ditherAlgorithms = { bayer: 'Bayer dither', 'floyd-steinberg': 'Floyd–Steinberg dither' } as const;
+export type DitherAlgorithm = keyof typeof ditherAlgorithms;
+export const effects = { 'line-art': 'Line art', dither: 'Dither', outline: 'Outline', 'cross-hatch': 'Cross hatch' } as const;
+export type Effect = keyof typeof effects;
 
 const defaultHatchAngles = [0, 90, 45, 135] as const;
 export const hatchLayers = [
-  ['firstLayer', 'angle', 'hatchCutoff', 'First'],
-  ['cross', 'crossAngle', 'crossCutoff', 'Second'],
-  ['thirdLayer', 'thirdAngle', 'thirdCutoff', 'Third'],
-  ['fourthLayer', 'fourthAngle', 'fourthCutoff', 'Fourth'],
+  ['firstLayer', 'angle', 'hatchCutoff'],
+  ['cross', 'crossAngle', 'crossCutoff'],
+  ['thirdLayer', 'thirdAngle', 'thirdCutoff'],
+  ['fourthLayer', 'fourthAngle', 'fourthCutoff'],
 ] as const;
 
 // Each tuple is [default, minimum, maximum]. Keep sampling and export sizes bounded.
 export const effectLimits = {
   angle: [defaultHatchAngles[0], -180, 180], crossAngle: [defaultHatchAngles[1], 0, 180], spacing: [2.4, .1, 10],
   thirdAngle: [defaultHatchAngles[2], 0, 180], fourthAngle: [defaultHatchAngles[3], 0, 180],
-  firstLayer: [1, 0, 1], thirdLayer: [0, 0, 1], fourthLayer: [0, 0, 1], thirdCutoff: [85, 1, 254], fourthCutoff: [55, 1, 254],
+  firstLayer: [1, 0, 1], thirdLayer: [1, 0, 1], fourthLayer: [1, 0, 1], thirdCutoff: [85, 1, 254], fourthCutoff: [55, 1, 254],
   hatchCutoff: [185, 1, 254], crossCutoff: [120, 1, 254], dash: [0, 0, 70],
-  gap: [1, .25, 35], mark: [100, 10, 100], cross: [1, 0, 1],
+  gap: [1, .25, 35], mark: [10, 10, 100], cross: [1, 0, 1],
   thresholdSpacing: [0, 0, 10], pixelate: [0, 0, 100], density: [100, 10, 200], secondContour: [0, 0, 1], secondCutoff: [90, 1, 254],
 } as const;
 export type EffectOptions = { [K in keyof typeof effectLimits]: number };
@@ -36,7 +38,13 @@ export function effectOptions(values?: Partial<EffectOptions>): EffectOptions {
   return hatchLayers.some(([layer]) => config[layer] >= .5) ? config : { ...config, firstLayer: 1 };
 }
 
-export function resetHatchAngles(config: EffectOptions, advance: boolean): EffectOptions {
+export function resetHatchCutoffs(config: EffectOptions): EffectOptions {
+  const result = { ...config };
+  for (const [, , cutoff] of hatchLayers) result[cutoff] = effectLimits[cutoff][0];
+  return result;
+}
+
+export function resetHatchAngles(config: EffectOptions, advance: boolean) {
   const result = { ...config };
   if (advance) {
     const angle = config.angle + 15;
@@ -161,25 +169,26 @@ export function hatchPaths(halfW: number, halfH: number, sampleStep: number, con
   return paths;
 }
 
-export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cutoff = 150, options?: Partial<EffectOptions>, { lineThickness = defaultPenWidth, scale = 1 } = {}): Paths {
+function runs(paths: Point[][], rows: number, cols: number, marked: (x: number, y: number) => boolean, at: (x: number, y: number) => Point, mark = 100) {
+  for (let y = 0; y < rows; y++) {
+    let start = -1;
+    for (let x = 0; x <= cols; x++) {
+      if (x < cols && marked(x, y)) {
+        if (mark < 100) paths.push([at(x + .5 - mark / 200, y + .5), at(x + .5 + mark / 200, y + .5)]);
+        else if (start < 0) start = x;
+      } else if (start >= 0) {
+        paths.push([at(start, y + .5), at(x, y + .5)]);
+        start = -1;
+      }
+    }
+  }
+}
+
+export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cutoff = 150, options?: Partial<EffectOptions>, { lineThickness = defaultPenWidth, scale = 1, algorithm = 'bayer' as DitherAlgorithm } = {}): Paths {
   const config = effectOptions(options);
   const paths: Point[][] = [];
   const mm = rasterSizeMm / Math.max(width, height);
   const point = (x: number, y: number): Point => [(x - width / 2) * mm, (height / 2 - y) * mm];
-  const runs = (rows: number, cols: number, marked: (x: number, y: number) => boolean, at: (x: number, y: number) => Point, mark = 100) => {
-    for (let y = 0; y < rows; y++) {
-      let start = -1;
-      for (let x = 0; x <= cols; x++) {
-        if (x < cols && marked(x, y)) {
-          if (mark < 100) paths.push([at(x + .5 - mark / 200, y + .5), at(x + .5 + mark / 200, y + .5)]);
-          else if (start < 0) start = x;
-        } else if (start >= 0) {
-          paths.push([at(start, y + .5), at(x, y + .5)]);
-          start = -1;
-        }
-      }
-    }
-  };
   const pixel = (x: number, y: number) => gray[y * width + x];
   const source = { width, height, gray };
   const sampleAt = (x: number, y: number) => sampleRaster(source, x, y);
@@ -229,10 +238,10 @@ export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cut
       paths.push(path);
     }
   }
-  if (effect === 'Line art') {
+  if (effect === 'outline') {
     contour(cutoff);
     if (config.secondContour >= .5 && config.secondCutoff !== cutoff) contour(config.secondCutoff);
-  } else if (effect === 'Cross hatch') {
+  } else if (effect === 'cross-hatch') {
     const halfW = width * mm / 2, halfH = height * mm / 2;
     const hatch = { ...config, spacing: config.spacing / scale, dash: config.dash / scale, gap: config.gap / scale };
     return hatchPaths(halfW, halfH, mm / 2, hatch, (x, y, threshold) => {
@@ -240,7 +249,7 @@ export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cut
       const row = Math.min(height - 1, Math.max(0, Math.floor((halfH - y) / mm)));
       return pixel(col, row) < threshold;
     });
-  } else if (effect === 'Threshold') {
+  } else if (effect === 'line-art') {
     const step = Math.max(minPenWidth, config.thresholdSpacing || Math.min(lineThickness, effectLimits.thresholdSpacing[2])) / scale / mm;
     const cell = lineThickness * (1 + config.pixelate / 10) / scale / mm;
     const rows = Math.max(1, Math.ceil(height / step - 1e-9));
@@ -254,7 +263,7 @@ export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cut
     const threshold = Math.min(255, Math.max(0, cutoff));
     const mask = new Uint8Array(cols);
     let lastCellRow = -1;
-    runs(rows, cols, (x, y) => {
+    runs(paths, rows, cols, (x, y) => {
       if (x === 0) {
         if (paths.length > maxStrokes) throw tooDense();
         const cellRow = Math.floor((first + y * step) / cell);
@@ -268,36 +277,46 @@ export function rasterPaths({ width, height, gray }: Raster, effect: Effect, cut
     }, at);
     if (paths.length > maxStrokes) throw tooDense();
   } else {
-    const cell = rasterSizeMm / (ditherCellsAt100 * config.density / 100) / scale / mm;
-    const cols = Math.max(1, Math.ceil(width / cell - 1e-9));
-    const rows = Math.max(1, Math.ceil(height / cell - 1e-9));
-    if (!(cell > 0) || cols * rows > 1_000_000) throw new Error('Dither grid is too dense. Lower density or reduce artwork size.');
-    const gridX = (x: number) => width / 2 + (x - cols / 2) * cell;
-    const gridY = (y: number) => height / 2 + (y - rows / 2) * cell;
-    const at = (x: number, y: number) => point(Math.max(0, Math.min(width, gridX(x))), gridY(y));
-    const sample = (x: number, y: number) => sampleAt(gridX(x + .5), gridY(y + .5));
-    if (effect === 'Floyd–Steinberg dither') {
-      // Error diffusion preserves average tone, so adjust the input rather than the quantization cutoff.
-      const gamma = 2 ** ((cutoff - 150) / 75);
-      const work = Float32Array.from({ length: cols * rows }, (_, i) => {
-        const value = sample(i % cols, Math.floor(i / cols));
-        return gamma === 1 ? value : 255 * (value / 255) ** gamma;
-      });
-      const add = (x: number, y: number, error: number) => {
-        if (x >= 0 && x < cols && y < rows) work[y * cols + x] += error;
-      };
-      runs(rows, cols, (x, y) => {
-        const value = work[y * cols + x], dark = value < 128;
-        const error = (value - (dark ? 0 : 255)) / 16;
-        add(x + 1, y, error * 7);
-        add(x - 1, y + 1, error * 3);
-        add(x, y + 1, error * 5);
-        add(x + 1, y + 1, error);
-        return dark;
-      }, at, config.mark);
-    } else {
-      runs(rows, cols, (x, y) => bayerDot(x, y, sample(x, y), cutoff), at, config.mark);
-    }
+    return ditherPaths(width, height, mm * scale, algorithm, cutoff, config, sampleAt, point);
+  }
+  return paths;
+}
+
+export function ditherPaths(width: number, height: number, plotMmPerUnit: number, algorithm: DitherAlgorithm, cutoff: number,
+  { density, mark }: Pick<EffectOptions, 'density' | 'mark'>, sampleAt: (x: number, y: number) => number, point: (x: number, y: number) => Point): Paths {
+  const paths: Point[][] = [];
+  const cell = rasterSizeMm / (ditherCellsAt100 * density / 100) / plotMmPerUnit;
+  const cols = Math.max(1, Math.ceil(width / cell - 1e-9));
+  const rows = Math.max(1, Math.ceil(height / cell - 1e-9));
+  if (!Number.isFinite(cell) || cell <= 0 || cols * rows > 1_000_000) throw new Error('Dither grid is too dense. Lower density or reduce artwork size.');
+  const gridX = (x: number) => width / 2 + (x - cols / 2) * cell;
+  const gridY = (y: number) => height / 2 + (y - rows / 2) * cell;
+  const at = (x: number, y: number) => point(Math.max(0, Math.min(width, gridX(x))), gridY(y));
+  const sample = (x: number, y: number) => sampleAt(gridX(x + .5), gridY(y + .5));
+  if (algorithm === 'floyd-steinberg') {
+    // Error diffusion preserves average tone, so adjust the input rather than the quantization cutoff.
+    const gamma = 2 ** ((cutoff - 150) / 75);
+    const work = Float32Array.from({ length: cols * rows }, (_, i) => {
+      const value = sample(i % cols, Math.floor(i / cols));
+      return gamma === 1 ? value : 255 * (value / 255) ** gamma;
+    });
+    const add = (x: number, y: number, error: number) => {
+      // Missing samples are NaN, so they neither receive usable error nor emit marks.
+      if (x >= 0 && x < cols && y < rows) work[y * cols + x] += error;
+    };
+    runs(paths, rows, cols, (x, y) => {
+      const value = work[y * cols + x];
+      if (Number.isNaN(value)) return false;
+      const dark = value < 128;
+      const error = (value - (dark ? 0 : 255)) / 16;
+      add(x + 1, y, error * 7);
+      add(x - 1, y + 1, error * 3);
+      add(x, y + 1, error * 5);
+      add(x + 1, y + 1, error);
+      return dark;
+    }, at, mark);
+  } else {
+    runs(paths, rows, cols, (x, y) => bayerDot(x, y, sample(x, y), cutoff), at, mark);
   }
   return paths;
 }

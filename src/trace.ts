@@ -25,8 +25,8 @@ function simplify(path: readonly Point[], tolerance: number): Point[] {
   return path.filter((_, index) => keep[index]);
 }
 
-export const traceModes = ['outline', 'centerline', 'dithered'] as const;
-export type TraceMode = typeof traceModes[number];
+export const traceModes = { outline: 'Outline', centerline: 'Centerline', dither: 'Dither' } as const;
+export type TraceMode = keyof typeof traceModes;
 
 export type TraceOptions = { faint?: number; cleanup?: number; darkness?: number; density?: number; mergeDistance?: number };
 
@@ -186,7 +186,7 @@ function centerlines({ width, height, gray }: Raster, cutoff: number, cleanup: n
 }
 
 export function traceBitmap(raster: Raster, cutoff: number, mode: TraceMode = 'outline', options: TraceOptions = {}): Paths {
-  if (mode === 'dithered') return ditheredPaths(raster, options);
+  if (mode === 'dither') return ditheredPaths(raster, options);
   if (options.faint && options.faint > cutoff) {
     raster = recoverFaint(raster, cutoff, options.faint);
     cutoff = 128;
@@ -196,7 +196,7 @@ export function traceBitmap(raster: Raster, cutoff: number, mode: TraceMode = 'o
     if (!paths.length) throw new Error('No centerline strokes found. Try raising the trace threshold.');
     return paths;
   }
-  const paths = rasterPaths(raster, 'Line art', cutoff).map(path => simplify(path, .12)).filter(path => path.length >= 4);
+  const paths = rasterPaths(raster, 'outline', cutoff).map(path => simplify(path, .12)).filter(path => path.length >= 4);
   if (!paths.length) throw new Error('No outlines found. Try raising the trace threshold.');
   if (paths.reduce((sum, path) => sum + path.length, 0) > 100_000) throw new Error('Too many outline points. Try an image with less detail.');
   return paths;

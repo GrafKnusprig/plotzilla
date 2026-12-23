@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } 
 import { createRoot } from 'react-dom/client';
 import { version } from '../package.json';
 import { bounds, clipPaths, dragRotation, drawShape, gcodeFlavors, nextIncrement, presets, previewBatches, reachableArea, resizeCrop, sample, transform, type CropRect, type GcodeFlavor, type Paths, type Point, type Settings } from './plot.ts';
-import { defaultPenWidth, effectLimits, effectOptions, effects, hatchLayers, importBitmapRasters, importRaster, maxPenWidth, minPenWidth, rasterPaths, resetHatchAngles, validPenWidth, type Effect, type EffectOptions, type Raster } from './raster.ts';
+import { defaultPenWidth, ditherAlgorithms, effectLimits, effectOptions, effects, hatchLayers, importBitmapRasters, importRaster, maxPenWidth, minPenWidth, rasterPaths, resetHatchAngles, resetHatchCutoffs, validPenWidth, type DitherAlgorithm, type Effect, type EffectOptions, type Raster } from './raster.ts';
 import { alignments, defaultFontSize, fitTextBox, textPaths, unsupportedText, wrapText, type Alignment } from './text.ts';
 import { generateHandwriting, handwritingPaths, handwritingStyles, HandwritingUnavailable, installHandwriting } from './handwriting.ts';
 import { importSvg } from './svg.ts';
@@ -16,6 +16,7 @@ import { initialStlView, StlViewer, type StlView } from './StlViewer.tsx';
 import { useStlProjection } from './useStlProjection.ts';
 import { defaultLineArt, lineArtControls, lineArtKeys, type LineArt } from './stlLineArt.ts';
 import { defaultCrossHatch, maxHatchIntensity, type CrossHatch } from './stlCrossHatch.ts';
+import { defaultStlDither, type StlDither } from './stlDither.ts';
 import './style.css';
 
 type Preset = keyof typeof presets;
@@ -24,14 +25,14 @@ const initial: Settings = {
   up: NaN, down: NaN, drawFeed: 600, travelFeed: 1800, zFeed: 300,
 };
 
-const stlShaders = ['3D line art', 'Grease pencil', 'Cross hatch'] as const;
-type StlShader = typeof stlShaders[number];
+const stlShaders = { 'line-art': 'Line art', 'grease-pencil': 'Grease pencil', 'cross-hatch': 'Cross hatch', dither: 'Dither' } as const;
+type StlShader = keyof typeof stlShaders;
 
-type Artwork = { id: string; name: string; paths: Paths; text?: string; alignment?: Alignment; wrap?: boolean; textWidth?: number; textHeight?: number; handwritingStyle?: number; handwriting?: Paths[]; handwritingText?: string; raster?: Raster; thresholdRaster?: Raster; nativeRaster?: Raster; traceOptions?: TraceOptions; smoothing?: number; rasterFile?: File; originalFile?: File; dxfUnit?: DxfUnit; importedSvg?: boolean; is3d?: boolean; stlView?: StlView; stlSimplify?: number; stlShader?: StlShader; stlCrossHatch?: CrossHatch; stlLineArt?: LineArt; traceRaster?: Raster; traced?: boolean; traceCutoff?: number; traceMode?: TraceMode; traceFill?: boolean; traceFillZigZag?: boolean; crop?: CropRect; effect?: Effect; cutoff?: number; options?: EffectOptions; x: number; y: number; scale: number; angle: number };
+type Artwork = { id: string; name: string; paths: Paths; text?: string; alignment?: Alignment; wrap?: boolean; textWidth?: number; textHeight?: number; handwritingStyle?: number; handwriting?: Paths[]; handwritingText?: string; raster?: Raster; thresholdRaster?: Raster; nativeRaster?: Raster; traceOptions?: TraceOptions; smoothing?: number; rasterFile?: File; originalFile?: File; dxfUnit?: DxfUnit; importedSvg?: boolean; is3d?: boolean; stlView?: StlView; stlSimplify?: number; stlShader?: StlShader; stlCrossHatch?: CrossHatch; stlLineArt?: LineArt; stlDither?: StlDither; traceRaster?: Raster; traced?: boolean; traceCutoff?: number; traceMode?: TraceMode; traceFill?: boolean; traceFillZigZag?: boolean; crop?: CropRect; effect?: Effect; effectAlgorithm?: DitherAlgorithm; cutoff?: number; options?: EffectOptions; x: number; y: number; scale: number; angle: number };
 const isSvgArtwork = (item: Artwork) => !!(item.importedSvg || item.traced);
 // Threshold paths depend on the machine width and the current artwork scale.
 const bitmapPaths = (raster: Raster, effect: Effect, cutoff?: number, options?: EffectOptions): Paths =>
-  effect === 'Line art' ? rasterPaths(raster, effect, cutoff, options) : [];
+  effect === 'outline' ? rasterPaths(raster, effect, cutoff, options) : [];
 const maxStlSimplify = 5;
 const rosettePaths = transform(sample, -50, -50, 1, 0);
 const anchors = ['First stroke', 'Bottom left', 'Bottom right', 'Top left', 'Top right', 'Center', 'Pick on preview'] as const;
@@ -45,7 +46,8 @@ const alignmentTools = [
   ['Align horizontally to selection', 'M3 12h18M5 9h5v6H5zM14 8h5v8h-5z'],
   ['Align vertically to selection', 'M12 3v18M9 5h6v5H9zM8 14h8v5H8z'],
 ] as const;
-const panels = ['Machine', 'Artwork', 'Startup', 'G-code'] as const;
+const panels = ['Machine', 'Artwork'] as const;
+const newBitmapDefaults = () => ({ effect: 'line-art' as Effect, effectAlgorithm: 'bayer' as DitherAlgorithm, cutoff: 150, options: effectOptions() });
 const storageKey = 'plotzilla.setup.v1';
 const wholeBed = { zoom: 1, x: 0, y: 0 };
 
@@ -62,7 +64,7 @@ function loadSetup(projectSetup?: Record<string, unknown>) {
   const defaults = {
     preset: 'Custom' as Preset, flavor: 'Marlin' as GcodeFlavor, settings: { ...initial }, lineThickness: defaultPenWidth,
     anchor: 'First stroke' as Anchor, picked: undefined as Point | undefined, pause: false, dynamicPen: false, liftWhileTraveling: false, lowerWhileTraveling: false, optimizeTravel: false, endpointDwells: false, dwellMin: 100, dwellMax: 100,
-    snippets: { start: gcodeFlavors.Marlin.start as string, end: '' }, effect: 'Threshold' as Effect, cutoff: 150, options: effectOptions(),
+    snippets: { start: gcodeFlavors.Marlin.start as string, end: '' },
   };
   try {
     const saved = projectSetup ?? JSON.parse(localStorage.getItem(storageKey) ?? 'null');
@@ -71,9 +73,7 @@ function loadSetup(projectSetup?: Record<string, unknown>) {
     if (Object.hasOwn(gcodeFlavors, saved.flavor)) defaults.flavor = saved.flavor;
     defaults.snippets.start = gcodeFlavors[defaults.flavor].start;
     if (anchors.includes(saved.anchor)) defaults.anchor = saved.anchor;
-    if (effects.includes(saved.effect)) defaults.effect = saved.effect;
-    if (Number.isFinite(saved.cutoff) && saved.cutoff >= 1 && saved.cutoff <= 254) defaults.cutoff = saved.cutoff;
-    defaults.options = effectOptions(saved.options);
+
 
     if (validPenWidth(saved.lineThickness)) defaults.lineThickness = saved.lineThickness;
     defaults.pause = saved.pause === true;
@@ -113,7 +113,11 @@ async function restoreArtwork(value: unknown, original?: File): Promise<Artwork>
   if ((value.traceOptions !== undefined && (!record(value.traceOptions) || !Object.values(value.traceOptions).every(finite))) ||
       (value.options !== undefined && !record(value.options)) ||
       (value.is3d !== undefined && typeof value.is3d !== 'boolean') ||
-      (value.stlShader !== undefined && !stlShaders.some(shader => shader === value.stlShader)) ||
+      (value.stlShader !== undefined && !(typeof value.stlShader === 'string' && Object.hasOwn(stlShaders, value.stlShader))) ||
+      (value.stlDither !== undefined && (!record(value.stlDither) || typeof value.stlDither.algorithm !== 'string' || !Object.hasOwn(ditherAlgorithms, value.stlDither.algorithm) ||
+        !finite(value.stlDither.cutoff) || value.stlDither.cutoff < 1 || value.stlDither.cutoff > 254 ||
+        !finite(value.stlDither.intensity) || value.stlDither.intensity < 0 || value.stlDither.intensity > maxHatchIntensity ||
+        typeof value.stlDither.silhouette !== 'boolean')) ||
       (value.stlCrossHatch !== undefined && (!record(value.stlCrossHatch) || !record(value.stlCrossHatch.hatch) ||
         !finite(value.stlCrossHatch.intensity) || value.stlCrossHatch.intensity < 0 || value.stlCrossHatch.intensity > maxHatchIntensity ||
         typeof value.stlCrossHatch.background !== 'boolean' || typeof value.stlCrossHatch.silhouette !== 'boolean')) ||
@@ -127,15 +131,20 @@ async function restoreArtwork(value: unknown, original?: File): Promise<Artwork>
       }))) ||
       (value.stlSimplify !== undefined && (!finite(value.stlSimplify) || value.stlSimplify < 0 || value.stlSimplify > maxStlSimplify)) ||
       (value.stlView !== undefined && (!record(value.stlView) || !['yaw', 'pitch', 'zoom', 'x', 'y'].every(key => finite((value.stlView as Record<string, unknown>)[key])) || (value.stlView.zoom as number) < .5 || (value.stlView.zoom as number) > 3)) ||
-      (value.effect !== undefined && !effects.includes(value.effect as Effect)) ||
-      (value.traceMode !== undefined && !traceModes.includes(value.traceMode as TraceMode)) ||
+      (value.effect !== undefined && !(typeof value.effect === 'string' && Object.hasOwn(effects, value.effect))) ||
+      (value.effectAlgorithm !== undefined && !(typeof value.effectAlgorithm === 'string' && Object.hasOwn(ditherAlgorithms, value.effectAlgorithm))) ||
+      (value.traceMode !== undefined && !(typeof value.traceMode === 'string' && Object.hasOwn(traceModes, value.traceMode))) ||
       (value.alignment !== undefined && !alignments.includes(value.alignment as Alignment)) ||
             (value.dxfUnit !== undefined && (typeof value.dxfUnit !== 'string' || !Object.hasOwn(dxfUnits, value.dxfUnit)))) {
     throw new Error('Project contains incompatible artwork settings.');
   }
   const item = { ...value, id: crypto.randomUUID(), originalFile: original, rasterFile: undefined, raster: undefined, thresholdRaster: undefined, nativeRaster: undefined, traceRaster: undefined } as Artwork;
   if (item.options) item.options = effectOptions(item.options);
-  if (item.stlCrossHatch) item.stlCrossHatch = { ...item.stlCrossHatch, hatch: effectOptions({ ...item.stlCrossHatch.hatch, firstLayer: 1 }) };
+  if (item.stlCrossHatch) item.stlCrossHatch = { ...item.stlCrossHatch, hatch: effectOptions(item.stlCrossHatch.hatch) };
+  if (item.stlDither) {
+    const { density, mark } = effectOptions(item.stlDither);
+    item.stlDither = { ...item.stlDither, density, mark };
+  }
   if (item.stlLineArt) item.stlLineArt = { ...defaultLineArt, ...item.stlLineArt };
   if (item.is3d && !original) throw new Error('Project is missing the STL file for a 3D artwork.');
   if (original && !item.importedSvg && !item.is3d) {
@@ -194,12 +203,12 @@ function App() {
   const [dwellMin, setDwellMin] = useState(saved.dwellMin);
   const [dwellMax, setDwellMax] = useState(saved.dwellMax);
   const [snippets, setSnippets] = useState(saved.snippets);
-  const [{ effect, cutoff, options }, setEffectDefaults] = useState({ effect: saved.effect, cutoff: saved.cutoff, options: saved.options });
+  const [{ effect, effectAlgorithm, cutoff, options }, setEffectDefaults] = useState(newBitmapDefaults);
   useEffect(() => {
     try {
-      localStorage.setItem(storageKey, JSON.stringify({ preset, flavor, settings, lineThickness, anchor, picked, pause, dynamicPen, endpointDwells, dwellMin, dwellMax, snippets, effect, cutoff, options, liftWhileTraveling, lowerWhileTraveling, optimizeTravel }));
+      localStorage.setItem(storageKey, JSON.stringify({ preset, flavor, settings, lineThickness, anchor, picked, pause, dynamicPen, endpointDwells, dwellMin, dwellMax, snippets, liftWhileTraveling, lowerWhileTraveling, optimizeTravel }));
     } catch { /* The workspace still works without local storage. */ }
-  }, [preset, flavor, settings, lineThickness, anchor, picked, pause, dynamicPen, endpointDwells, dwellMin, dwellMax, snippets, effect, cutoff, options, liftWhileTraveling, lowerWhileTraveling, optimizeTravel]);
+  }, [preset, flavor, settings, lineThickness, anchor, picked, pause, dynamicPen, endpointDwells, dwellMin, dwellMax, snippets, liftWhileTraveling, lowerWhileTraveling, optimizeTravel]);
   const [importing, setImporting] = useState(false);
   const [dropDepth, setDropDepth] = useState(0);
   const [importErrors, setImportErrors] = useState<string[]>([]);
@@ -264,12 +273,13 @@ function App() {
   }, [previewValid]);
   const stlJobs = useMemo(() => art.filter(item => item.is3d && item.originalFile).map(item => {
     const view = item.stlView ?? initialStlView;
-    const lineArt = item.stlShader === '3D line art' ? item.stlLineArt ?? defaultLineArt : undefined;
-    const crossHatch = item.stlShader === 'Cross hatch' ? item.stlCrossHatch ?? defaultCrossHatch : undefined;
-    const tolerance = lineArt || crossHatch ? 0 : item.stlSimplify ?? 0;
+    const lineArt = item.stlShader === 'line-art' ? item.stlLineArt ?? defaultLineArt : undefined;
+    const crossHatch = item.stlShader === 'cross-hatch' ? item.stlCrossHatch ?? defaultCrossHatch : undefined;
+    const dither = item.stlShader === 'dither' ? item.stlDither ?? defaultStlDither : undefined;
+    const tolerance = lineArt || crossHatch || dither ? 0 : item.stlSimplify ?? 0;
     const penWidth = tolerance > 0 || (lineArt && lineArt.weight > 0) ? lineThickness / item.scale : 0;
-    const scale = lineArt || crossHatch ? item.scale : 1;
-    return { id: item.id, file: item.originalFile!, view, tolerance, penWidth, lineArt, crossHatch, scale, key: JSON.stringify([view, tolerance, penWidth, lineArt, crossHatch, scale]) };
+    const scale = lineArt || crossHatch || dither ? item.scale : 1;
+    return { id: item.id, file: item.originalFile!, view, tolerance, penWidth, lineArt, crossHatch, dither, scale, key: JSON.stringify([view, tolerance, penWidth, lineArt, crossHatch, dither, scale]) };
   }), [art, lineThickness]);
   const stl = useStlProjection(stlJobs);
   const stlPending = stlJobs.some(job => stl.results.get(job.id)?.key !== job.key);
@@ -287,10 +297,10 @@ function App() {
     const edges = stlResult?.key === stlJob?.key ? stlResult?.paths : undefined;
     let paths = item.is3d ? edges ?? [] : isSvgArtwork(item) ? smoothPaths(item.paths, item.smoothing ?? 0) : item.paths;
     let rasterError: string | undefined;
-    if (item.raster && !item.traced && item.effect && item.effect !== 'Line art') {
-      const raster = item.nativeRaster ?? (item.effect === 'Threshold' ? item.thresholdRaster : undefined) ?? item.raster;
+    if (item.raster && !item.traced && item.effect && item.effect !== 'outline') {
+      const raster = item.nativeRaster ?? (item.effect === 'line-art' ? item.thresholdRaster : undefined) ?? item.raster;
       try {
-        paths = rasterPaths(raster, item.effect, item.cutoff, item.options, { lineThickness, scale: item.scale });
+        paths = rasterPaths(raster, item.effect, item.cutoff, item.options, { lineThickness, scale: item.scale, algorithm: item.effectAlgorithm });
       } catch (error) {
         paths = [];
         rasterError = error instanceof Error ? error.message : 'Could not generate image effect.';
@@ -451,7 +461,7 @@ function App() {
         const raster = bitmaps?.raster;
         const paths = is3d ? [] : raster ? bitmapPaths(raster, effect, cutoff, options) : await (dxf ? importDxf(file) : importSvg(file));
         const index = loaded.length;
-        loaded.push({ id: crypto.randomUUID(), name: file.name, paths, raster, thresholdRaster: bitmaps?.thresholdRaster, rasterFile: raster ? file : undefined, importedSvg: vector, is3d: is3d || undefined, stlShader: is3d ? '3D line art' : undefined, dxfUnit: dxf ? 'Millimeters' : undefined, originalFile: file, effect, cutoff, options,
+        loaded.push({ id: crypto.randomUUID(), name: file.name, paths, raster, thresholdRaster: bitmaps?.thresholdRaster, rasterFile: raster ? file : undefined, importedSvg: vector, is3d: is3d || undefined, stlShader: is3d ? 'line-art' : undefined, dxfUnit: dxf ? 'Millimeters' : undefined, originalFile: file, effect, effectAlgorithm, cutoff, options,
           x: (bedValid ? width : 200) * (.5 + .18 * Math.sin(index * 2)),
           y: (bedValid ? height : 200) * (.5 + .18 * Math.sin(index * 3)),
           scale: bedValid && !dxf ? Math.min(1, Math.min(width, height) / 120) : 1, angle: 0 });
@@ -522,7 +532,7 @@ function App() {
       if (item.traced) {
         await traceArtwork({ ...item, nativeRaster, traceRaster: undefined });
       } else {
-        const paths = bitmapPaths(nativeRaster ?? item.raster, item.effect ?? 'Threshold', item.cutoff, item.options);
+        const paths = bitmapPaths(nativeRaster ?? item.raster, item.effect ?? 'line-art', item.cutoff, item.options);
         setArt(previous => previous.map(current => current.id === item.id ? { ...current, nativeRaster, traceRaster: undefined, paths } : current));
       }
     } catch (error) {
@@ -841,38 +851,69 @@ function App() {
   }, [art, drawings, height, previewValid, project, removeSelected, selection, tool, width]);
 
   const active = art.find(item => item.id === selected);
-  const hatchLayerEnabled = (key: typeof hatchLayers[number][0]) => (active?.options?.[key] ?? effectLimits[key][0]) >= .5;
-  const activeHatchLayerCount = hatchLayers.filter(([key]) => hatchLayerEnabled(key)).length;
+
   const activeHandwriting = !!active?.handwriting;
   const activeDrawing = drawings.find(({ item }) => item.id === selected);
 
-  function applyEffect(effect: Effect, cutoff: number, options = active?.options ?? effectOptions()) {
+  function applyEffect(effect: Effect, cutoff: number, options = active?.options ?? effectOptions(), effectAlgorithm = active?.effectAlgorithm ?? 'bayer') {
     if (!active?.raster) return;
-    setEffectDefaults({ effect, cutoff, options });
-    updateSelected({ effect, cutoff, options, paths: bitmapPaths(active.nativeRaster ?? active.raster, effect, cutoff, options) });
+    setEffectDefaults({ effect, effectAlgorithm, cutoff, options });
+    updateSelected({ effect, effectAlgorithm, cutoff, options, paths: bitmapPaths(active.nativeRaster ?? active.raster, effect, cutoff, options) });
   }
 
   function updateOption(key: keyof EffectOptions, value: number) {
     if (active?.effect && Number.isFinite(value)) {
-      if (hatchLayers.some(([enabled, angle]) => key === enabled || key === angle)) {
-        hatchPresetApplied.current.delete(active.id);
-      }
+
       applyEffect(active.effect, active.cutoff ?? 150, effectOptions({ ...active.options, [key]: value }));
     }
   }
 
-  function hatchResetButton(id: string, options: EffectOptions, apply: (options: EffectOptions) => void) {
-    return <div className="toolbar offsets">
-      <button type="button" className="secondary icon-control" aria-label="Reset or rotate hatch angles" title="Reset hatch angles for enabled layers. Click again to rotate by 15°." onClick={() => {
-        apply(resetHatchAngles(options, hatchPresetApplied.current.has(id)));
-        hatchPresetApplied.current.add(id);
-      }}>
+  function hatchLayerControls(id: string, options: EffectOptions, apply: (options: EffectOptions) => void) {
+    const change = (key: keyof EffectOptions, value: number) => {
+      if (hatchLayers.some(([enabled, angle]) => key === enabled || key === angle)) hatchPresetApplied.current.delete(id);
+      apply(effectOptions({ ...options, [key]: value }));
+    };
+    const enabledCount = hatchLayers.filter(([key]) => options[key] >= .5).length;
+    const resetButton = (label: string, title: string, reset: () => void) => <div className="toolbar">
+      <button type="button" className="secondary icon-control" aria-label={label} title={title} onClick={reset}>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 1 2.6 6.4M3 12V5m0 7h7" /></svg>
       </button>
     </div>;
+    return <>
+      {hatchLayers.map(([enabled, angle, cutoff], index) => {
+        const checked = options[enabled] >= .5;
+        const last = checked && enabledCount === 1;
+        return <div key={enabled} role="group" aria-label={`Layer ${index + 1}`}>
+          <label className="check" title={last ? 'At least one hatch layer must be enabled' : undefined}><input type="checkbox" checked={checked} disabled={last} onChange={event => change(enabled, Number(event.currentTarget.checked))} /> Layer {index + 1}</label>
+          {checked && <div className="fields">
+            {effectSlider(angle, index === 0 ? 'Line angle (°)' : 'Relative angle (°)', 1, options, change)}
+            {effectSlider(cutoff, 'Brightness cutoff', 1, options, change)}
+          </div>}
+        </div>;
+      })}
+      <div className="fields offsets" role="group" aria-label="Reset hatch controls">
+        {resetButton('Reset or rotate hatch angles', 'Reset hatch angles for enabled layers. Click again to rotate by 15°.', () => {
+          apply(resetHatchAngles(options, hatchPresetApplied.current.has(id)));
+          hatchPresetApplied.current.add(id);
+        })}
+        {resetButton('Reset brightness cutoffs', 'Reset all hatch brightness cutoffs to their defaults.', () => apply(resetHatchCutoffs(options)))}
+      </div>
+    </>;
   }
 
-  function effectSlider(key: keyof EffectOptions, label: string, step = 1, options = active?.options, change = updateOption) {
+  function ditherControls(algorithm: DitherAlgorithm, cutoff: number, options: Partial<EffectOptions> | undefined,
+    changeAlgorithm: (algorithm: DitherAlgorithm) => void, changeCutoff: (cutoff: number) => void, changeOption = updateOption) {
+    return <>
+      <label>Algorithm<select value={algorithm} onChange={event => changeAlgorithm(event.currentTarget.value as DitherAlgorithm)}>{Object.entries(ditherAlgorithms).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+      <label>Dither darkness: {cutoff}<input type="range" min={1} max={254} value={cutoff} onChange={event => changeCutoff(event.currentTarget.valueAsNumber)} /></label>
+      <div className="fields offsets">
+        {effectSlider('density', 'Density (%)', 1, options, changeOption)}
+        {effectSlider('mark', 'Mark length (%)', 1, options, changeOption)}
+      </div>
+    </>;
+  }
+
+  function effectSlider(key: keyof EffectOptions, label: string, step = 1, options: Partial<EffectOptions> | undefined = active?.options, change = updateOption) {
     const [fallback, min, max] = effectLimits[key];
     const value = options?.[key] ?? fallback;
     return <label>{label}: {value}<input type="range" min={min} max={max} step={step} value={value}
@@ -901,7 +942,7 @@ function App() {
         showSaveFilePicker?: (options: { suggestedName: string; types: { description: string; accept: Record<string, string[]> }[] }) => Promise<FileSystemFileHandle>;
       };
       const handle = await browser.showSaveFilePicker?.({ suggestedName: name, types: [{ description: 'Plotzilla project ZIP', accept: { 'application/zip': ['.zip'] } }] });
-      const setup = { preset, flavor, settings, lineThickness, anchor, picked, pause, dynamicPen, endpointDwells, dwellMin, dwellMax, snippets, effect, cutoff, options, liftWhileTraveling, lowerWhileTraveling, optimizeTravel };
+      const setup = { preset, flavor, settings, lineThickness, anchor, picked, pause, dynamicPen, endpointDwells, dwellMin, dwellMax, snippets, liftWhileTraveling, lowerWhileTraveling, optimizeTravel };
       const items = art.map(({ raster, thresholdRaster, nativeRaster, traceRaster, rasterFile, originalFile, ...item }) => ({ ...item, nativeResolution: !!nativeRaster }));
       const archive = await makeProject(setup, items, art.map(item => item.originalFile ?? item.rasterFile));
       if (handle) {
@@ -950,7 +991,7 @@ function App() {
     setDwellMin(s.dwellMin);
     setDwellMax(s.dwellMax);
     setSnippets(s.snippets);
-    setEffectDefaults({ effect: s.effect, cutoff: s.cutoff, options: s.options });
+    setEffectDefaults(newBitmapDefaults());
     projectDialog.current?.close();
   }
 
@@ -1110,13 +1151,6 @@ function App() {
           {Object.keys(presets).map(name => <option key={name}>{name}</option>)}
         </select></label>
         {preset === 'Custom' && <div className="fields offsets">{field('width', 'Width (mm)')}{field('height', 'Height (mm)')}</div>}
-        <label className="offsets">G-code flavor<select value={flavor} onChange={event => {
-          const next = event.target.value as GcodeFlavor;
-          setSnippets(previous => previous.start === gcodeFlavors[flavor].start ? { ...previous, start: gcodeFlavors[next].start } : previous);
-          setFlavor(next);
-        }}>
-          {Object.keys(gcodeFlavors).map(name => <option key={name}>{name}</option>)}
-        </select></label>
         <div className="fields offsets">{field('offsetX', 'Pen offset X (mm)')}{field('offsetY', 'Pen offset Y (mm)')}</div>
         <p className="hint">Hotend to pen: right is +X, down in the preview is −Y.</p>
         <h3>Pen and movement</h3><div className="fields">{field('up', 'Pen-up Z (mm)')}{field('down', 'Pen-down Z (mm)')}{field('drawFeed', 'Draw (mm/s)', 60)}{field('travelFeed', 'Travel (mm/s)', 60)}{field('zFeed', 'Z speed (mm/s)', 60)}<label>Line thickness (mm)<input type="number" min={minPenWidth} max={maxPenWidth} step="any" value={thicknessInput} aria-invalid={!thicknessValid} onChange={event => {
@@ -1141,46 +1175,71 @@ function App() {
                   }} /></label>)}</div>}
 
                 </>}
+        <h3>Startup</h3>
+        <label>Starting point<select value={anchor} onChange={event => {
+          const choice = event.target.value as Anchor;
+          setAnchor(choice); setPicking(choice === 'Pick on preview');
+        }}>{anchors.map(choice => <option key={choice}>{choice}</option>)}</select></label>
+        {anchor === 'Pick on preview' && <>
+          <button type="button" className="secondary offsets" onClick={() => setPicking(!picking)}>{picking ? 'Cancel picking' : 'Pick another point'}</button>
+          <div className="fields offsets">{([0, 1] as const).map(axis => <label key={axis}>Start {axis === 0 ? 'X' : 'Y'} (mm)<input type="number" step="any" value={Number.isFinite(picked?.[axis]) ? Number(picked![axis].toFixed(3)) : ''} onChange={event => {
+            const value = event.currentTarget.valueAsNumber;
+            setPicked(axis === 0 ? [value, picked?.[1] ?? 0] : [picked?.[0] ?? 0, value]);
+          }} /></label>)}</div>
+        </>}
+        <label className="check"><input type="checkbox" checked={pause} onChange={event => { setPause(event.target.checked); }} /> Pause before start</label>
+        {pause && <p className="hint">Uses <code>{gcodeFlavors[flavor].pause}</code>. {flavor === 'Klipper' ? 'Requires [pause_resume] in Klipper.' : flavor === 'RepRapFirmware' ? 'Use with a file-based job.' : 'Verify that your controller and sender support pause and resume.'}</p>}
+        <h3>G-code generation</h3>
+        <label className="offsets">G-code flavor<select value={flavor} onChange={event => {
+          const next = event.target.value as GcodeFlavor;
+          setSnippets(previous => previous.start === gcodeFlavors[flavor].start ? { ...previous, start: gcodeFlavors[next].start } : previous);
+          setFlavor(next);
+        }}>
+          {Object.keys(gcodeFlavors).map(name => <option key={name}>{name}</option>)}
+        </select></label>
+        <label className="check" title="May reorder and reverse strokes to reduce pen-up travel."><input type="checkbox" aria-description="May reorder and reverse strokes to reduce pen-up travel." checked={optimizeTravel} onChange={event => setOptimizeTravel(event.target.checked)} /> Optimize travel paths</label>
+        <h3>Custom G-code</h3>
+        {(['start', 'end'] as const).map(key => <label key={key} className="offsets">Custom {key} G-code<textarea rows={key === 'start' ? 5 : 3} spellCheck={false} value={snippets[key]} onChange={event => {
+          setSnippets({ ...snippets, [key]: event.target.value });
+        }} /></label>)}
+
         </section>
         <section hidden={panel !== 'Artwork'}>
 
         {active?.is3d && active.originalFile && <>
           <StlViewer key={active.id} file={active.originalFile} sharedMesh mesh={stl.results.get(active.id)?.mesh} initialView={active.stlView ?? initialStlView} onViewChange={view => setArt(previous => previous.map(item => item.id === active.id ? { ...item, stlView: view } : item))} />
-          <h3>Shader</h3><label>Shader<select value={active.stlShader ?? 'Grease pencil'} onChange={event => updateSelected({ stlShader: event.currentTarget.value as StlShader })}>{stlShaders.map(shader => <option key={shader}>{shader}</option>)}</select></label>
-          {active.stlShader === '3D line art' ? (() => {
+          <h3>Shader</h3><label>Shader<select value={active.stlShader ?? 'grease-pencil'} onChange={event => updateSelected({ stlShader: event.currentTarget.value as StlShader })}>{Object.entries(stlShaders).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+          {active.stlShader === 'line-art' ? (() => {
             const options = active.stlLineArt ?? defaultLineArt;
-            return <>{lineArtKeys.map(key => {
+            return <>
+              <label className="check"><input type="checkbox" checked={options.background} onChange={event => updateSelected({ stlLineArt: { ...options, background: event.currentTarget.checked } })} /> Show background</label>
+              <label className="check"><input type="checkbox" checked={options.silhouette} onChange={event => updateSelected({ stlLineArt: { ...options, silhouette: event.currentTarget.checked } })} /> Show silhouette</label>
+              {lineArtKeys.map(key => {
               const { label, min, max, step } = lineArtControls[key];
               const value = options[key];
               return <label key={key}>{label} ({key === 'distance' ? `${value.toFixed(2)} mm` : key === 'weight' ? `×${value + 1}` : `${value}%`})<input type="range" min={min} max={max} step={step} value={value} onChange={event => updateSelected({ stlLineArt: { ...options, [key]: event.currentTarget.valueAsNumber } })} /></label>;
-            })}
-              <label className="check"><input type="checkbox" checked={options.background} onChange={event => updateSelected({ stlLineArt: { ...options, background: event.currentTarget.checked } })} /> Show background</label>
-              <label className="check"><input type="checkbox" checked={options.silhouette} onChange={event => updateSelected({ stlLineArt: { ...options, silhouette: event.currentTarget.checked } })} /> Show silhouette</label>
+              })}
             </>;
-          })() : active.stlShader === 'Cross hatch' ? (() => {
+          })() : active.stlShader === 'cross-hatch' ? (() => {
             const options = active.stlCrossHatch ?? defaultCrossHatch;
             const update = (patch: Partial<CrossHatch>) => updateSelected({ stlCrossHatch: { ...options, ...patch } });
-            const change = (key: keyof EffectOptions, value: number) => {
-              if (hatchLayers.some(([enabled, angle]) => key === enabled || key === angle)) hatchPresetApplied.current.delete(active.id);
-              update({ hatch: effectOptions({ ...options.hatch, [key]: value }) });
-            };
-            const slider = (key: keyof EffectOptions, label: string, step = 1) => effectSlider(key, label, step, options.hatch, change);
+
             return <>
               <label>Light intensity ({options.intensity}%)<input type="range" min={0} max={maxHatchIntensity} value={options.intensity} onChange={event => update({ intensity: event.currentTarget.valueAsNumber })} /></label>
-              {slider('spacing', 'Line spacing (mm)', .1)}
-              {hatchResetButton(active.id, options.hatch, hatch => update({ hatch }))}
-              {hatchLayers.map(([enabled, angle, cutoff, name], index) => {
-                const checked = options.hatch[enabled] >= .5;
-                return <fieldset key={enabled}><legend>{name} layer</legend>
-                  {index > 0 && <label className="check"><input type="checkbox" checked={checked} onChange={event => change(enabled, Number(event.currentTarget.checked))} /> Enabled</label>}
-                  {checked && <div className="fields">
-                    {slider(angle, index === 0 ? 'Line angle (°)' : 'Relative angle (°)')}
-                    {slider(cutoff, 'Brightness cutoff')}
-                  </div>}
-                </fieldset>;
-              })}
+
               <label className="check"><input type="checkbox" checked={options.background} onChange={event => update({ background: event.currentTarget.checked })} /> Show background</label>
               <label className="check"><input type="checkbox" checked={options.silhouette} onChange={event => update({ silhouette: event.currentTarget.checked })} /> Show silhouette</label>
+              {effectSlider('spacing', 'Line spacing (mm)', .1, options.hatch, (_, spacing) => update({ hatch: { ...options.hatch, spacing } }))}
+              {hatchLayerControls(active.id, options.hatch, hatch => update({ hatch }))}
+            </>;
+          })() : active.stlShader === 'dither' ? (() => {
+            const options = active.stlDither ?? defaultStlDither;
+            const update = (patch: Partial<StlDither>) => updateSelected({ stlDither: { ...options, ...patch } });
+            return <>
+
+              <label>Light intensity ({options.intensity}%)<input type="range" min={0} max={maxHatchIntensity} value={options.intensity} onChange={event => update({ intensity: event.currentTarget.valueAsNumber })} /></label>
+              <label className="check"><input type="checkbox" checked={options.silhouette} onChange={event => update({ silhouette: event.currentTarget.checked })} /> Show silhouette</label>
+              {ditherControls(options.algorithm, options.cutoff, options, algorithm => update({ algorithm }), cutoff => update({ cutoff }), (key, value) => update({ [key]: value }))}
             </>;
           })() : <label>Simplify ({(active.stlSimplify ?? 0).toFixed(2)} mm)<input type="range" min={0} max={maxStlSimplify} step={.01} value={active.stlSimplify ?? 0} onChange={event => updateSelected({ stlSimplify: event.currentTarget.valueAsNumber })} /></label>}
           {stlError && <p className="hint" role="status">{stlError}</p>}
@@ -1233,14 +1292,14 @@ function App() {
         {active?.rasterFile && <section aria-labelledby="trace-title">
           <h3 id="trace-title">Trace bitmap</h3>
           {active.traced && <label>Trace mode<select value={active.traceMode ?? 'outline'} onChange={event => changeTrace(active, { traceMode: event.target.value as TraceMode })}>
-            {traceModes.map(mode => <option key={mode} value={mode}>{mode[0].toUpperCase() + mode.slice(1)}</option>)}
+            {Object.entries(traceModes).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select></label>}
-          {active.traced && active.traceMode === 'dithered' && <div className="fields offsets">{([
+          {active.traced && active.traceMode === 'dither' && <div className="fields offsets">{([
             ['darkness', 'Darkness', 150, 1, 254, 1], ['density', 'Density (%)', 100, 10, 500, 1], ['mergeDistance', 'Merge distance (grid cells)', 2, 1, 8, .25],
           ] as const).map(([key, label, fallback, min, max, step]) => <label key={key}>{label}: {active.traceOptions?.[key] ?? fallback}<input type="range" min={min} max={max} step={step} value={active.traceOptions?.[key] ?? fallback} onChange={event => changeTrace(active, { traceOptions: { ...active.traceOptions, [key]: event.currentTarget.valueAsNumber } })} /></label>)}</div>}
-          {active.traced && active.traceMode !== 'dithered' && <label>Brightness threshold: {active.traceCutoff ?? 150}<input type="range" min={1} max={254} value={active.traceCutoff ?? 150} onChange={event => changeTrace(active, { traceCutoff: event.currentTarget.valueAsNumber })} /></label>}
+          {active.traced && active.traceMode !== 'dither' && <label>Brightness threshold: {active.traceCutoff ?? 150}<input type="range" min={1} max={254} value={active.traceCutoff ?? 150} onChange={event => changeTrace(active, { traceCutoff: event.currentTarget.valueAsNumber })} /></label>}
 
-          {active.traced && active.traceMode !== 'dithered' && <>
+          {active.traced && active.traceMode !== 'dither' && <>
             <label className="check"><input type="checkbox" checked={active.traceOptions?.faint !== undefined} disabled={!!tracing} onChange={event => changeTrace(active, { traceOptions: { ...active.traceOptions, faint: event.target.checked ? Math.min(255, (active.traceCutoff ?? 150) + 35) : undefined } })} /> Recover faint lines</label>
             {active.traceOptions?.faint !== undefined && <label>Faint-line threshold: {active.traceOptions.faint}<input type="range" min={2} max={255} value={active.traceOptions.faint} onChange={event => changeTrace(active, { traceOptions: { ...active.traceOptions, faint: event.currentTarget.valueAsNumber } })} /></label>}
             {active.traceMode === 'centerline' && <>
@@ -1257,7 +1316,7 @@ function App() {
                 if (activeDrawing) void downloadSvg(activeDrawing.source, `${active.name.replace(/\.[^.]+$/, '')}-trace.svg`);
               }}>Download SVG</button>
               <button type="button" className="secondary" disabled={tracing === active.id} onClick={() => {
-                if (active.raster) updateSelected({ traced: false, paths: bitmapPaths(active.nativeRaster ?? active.raster, active.effect ?? 'Threshold', active.cutoff, active.options) });
+                if (active.raster) updateSelected({ traced: false, paths: bitmapPaths(active.nativeRaster ?? active.raster, active.effect ?? 'line-art', active.cutoff, active.options) });
                 setTraceError(undefined);
               }}>Restore bitmap</button>
             </>}
@@ -1277,12 +1336,12 @@ function App() {
         {active?.raster && !active.traced && <section aria-labelledby="effects-title">
           <h3 id="effects-title">Image effects</h3>
           <label>Effect<select value={active.effect} onChange={event => applyEffect(event.target.value as Effect, active.cutoff ?? 150)}>
-            {effects.map(effect => <option key={effect} value={effect}>{effect === 'Line art' ? 'Outline' : effect === 'Threshold' ? 'Line art' : effect}</option>)}
+            {Object.entries(effects).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select></label>
-          {active.effect !== 'Cross hatch' && <label className="offsets">{active.effect?.includes('dither') ? 'Dither darkness' : 'Brightness cutoff'}: {active.cutoff}
+          {active.effect !== 'dither' && active.effect !== 'cross-hatch' && <label className="offsets">Brightness cutoff: {active.cutoff}
             <input type="range" min={1} max={254} value={active.cutoff} onChange={event => applyEffect(active.effect!, event.currentTarget.valueAsNumber)} />
           </label>}
-          {active.effect === 'Threshold' && (() => {
+          {active.effect === 'line-art' && (() => {
             const maxSpacing = effectLimits.thresholdSpacing[2];
             const spacing = active.options?.thresholdSpacing || Math.min(lineThickness, maxSpacing);
             return <>
@@ -1290,19 +1349,16 @@ function App() {
               <label className="offsets">Line spacing (mm): {spacing}
                 <input type="range" min={minPenWidth} max={maxSpacing} step="0.1" value={spacing} onChange={event => updateOption('thresholdSpacing', event.currentTarget.valueAsNumber)} />
               </label>
-              {active.options?.thresholdSpacing ? <button type="button" className="secondary offsets" onClick={() => updateOption('thresholdSpacing', 0)}>Match machine line thickness</button>
-                : <p className="hint">Spacing follows the machine line thickness up to {maxSpacing} mm until adjusted.</p>}
+
             </>;
           })()}
-          {active.effect?.includes('dither') && <div className="fields offsets">
-            {effectSlider('density', 'Density (%)')}
-            {effectSlider('mark', 'Mark length (%)')}
-          </div>}
-          {active.effect === 'Line art' && <>
+          {active.effect === 'dither' && ditherControls(active.effectAlgorithm ?? 'bayer', active.cutoff ?? 150, active.options,
+            algorithm => applyEffect('dither', active.cutoff ?? 150, active.options, algorithm), cutoff => applyEffect('dither', cutoff))}
+          {active.effect === 'outline' && <>
             <label className="check"><input type="checkbox" checked={(active.options?.secondContour ?? 0) >= .5} onChange={event => updateOption('secondContour', Number(event.currentTarget.checked))} /> Second threshold</label>
             {(active.options?.secondContour ?? 0) >= .5 && effectSlider('secondCutoff', 'Second brightness cutoff')}
           </>}
-          {active.effect === 'Cross hatch' && <>
+          {active.effect === 'cross-hatch' && <>
             <div role="group" aria-labelledby="hatch-settings-title">
               <h4 id="hatch-settings-title">Global cross hatch settings</h4>
               <div className="fields">
@@ -1310,20 +1366,9 @@ function App() {
                 {effectSlider('dash', 'Dash length (mm)', .25)}
                 {!!active.options?.dash && effectSlider('gap', 'Dash gap (mm)', .25)}
               </div>
-              {hatchResetButton(active.id, active.options ?? effectOptions(), options => applyEffect('Cross hatch', active.cutoff ?? 150, options))}
-            </div>
-            {hatchLayers.map(([enabled, angle, cutoff, name]) => {
-              const checked = hatchLayerEnabled(enabled);
-              const last = checked && activeHatchLayerCount === 1;
-              return <div key={enabled} role="group" aria-label={name}>
-                <label className="check" title={last ? 'At least one hatch layer must be enabled' : undefined}><input type="checkbox" checked={checked} disabled={last} onChange={event => updateOption(enabled, Number(event.currentTarget.checked))} /> {name}</label>
-                {checked && <div className="fields">
-                  {effectSlider(angle, angle === 'angle' ? 'Line angle (°)' : 'Relative angle (°)')}
-                  {effectSlider(cutoff, 'Brightness cutoff')}
-                </div>}
-              </div>;
-            })}
 
+            </div>
+            {hatchLayerControls(active.id, active.options ?? effectOptions(), options => applyEffect('cross-hatch', active.cutoff ?? 150, options))}
           </>}
           {activeDrawing?.rasterError ? <p className="hint" role="status">{activeDrawing.rasterError}</p>
             : activeDrawing?.source.length === 0 && <p className="hint" role="status">No strokes for this image. Try a different effect or cutoff.</p>}
@@ -1349,31 +1394,6 @@ function App() {
           }} /></label>)}</div>}
         {active?.crop && <button type="button" className="secondary offsets" onClick={() => updateSelected({ crop: undefined })}>Reset crop</button>}
         {!active && <p className="hint">Select or import artwork to adjust its placement.</p>}
-        </section>
-        <section hidden={panel !== 'Startup'}>
-        <h3>Startup</h3>
-        <label>Starting point<select value={anchor} onChange={event => {
-          const choice = event.target.value as Anchor;
-          setAnchor(choice); setPicking(choice === 'Pick on preview');
-        }}>{anchors.map(choice => <option key={choice}>{choice}</option>)}</select></label>
-        {anchor === 'Pick on preview' && <>
-          <button type="button" className="secondary offsets" onClick={() => setPicking(!picking)}>{picking ? 'Cancel picking' : 'Pick another point'}</button>
-          <div className="fields offsets">{([0, 1] as const).map(axis => <label key={axis}>Start {axis === 0 ? 'X' : 'Y'} (mm)<input type="number" step="any" value={Number.isFinite(picked?.[axis]) ? Number(picked![axis].toFixed(3)) : ''} onChange={event => {
-            const value = event.currentTarget.valueAsNumber;
-            setPicked(axis === 0 ? [value, picked?.[1] ?? 0] : [picked?.[0] ?? 0, value]);
-          }} /></label>)}</div>
-        </>}
-        <label className="check"><input type="checkbox" checked={pause} onChange={event => { setPause(event.target.checked); }} /> Pause before start</label>
-        {pause && <p className="hint">Uses <code>{gcodeFlavors[flavor].pause}</code>. {flavor === 'Klipper' ? 'Requires [pause_resume] in Klipper.' : flavor === 'RepRapFirmware' ? 'Use with a file-based job.' : 'Verify that your controller and sender support pause and resume.'}</p>}
-        </section>
-        <section hidden={panel !== 'G-code'}>
-        <h3>Generation</h3>
-        <label className="check" title="May reorder and reverse strokes to reduce pen-up travel."><input type="checkbox" aria-description="May reorder and reverse strokes to reduce pen-up travel." checked={optimizeTravel} onChange={event => setOptimizeTravel(event.target.checked)} /> Optimize travel paths</label>
-        <h3>Custom G-code</h3>
-        {(['start', 'end'] as const).map(key => <label key={key} className="offsets">Custom {key} G-code<textarea rows={key === 'start' ? 5 : 3} spellCheck={false} value={snippets[key]} onChange={event => {
-          setSnippets({ ...snippets, [key]: event.target.value });
-        }} /></label>)}
-
         </section>
         </div>
         <div className="export-panel">
